@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Testes do Log de finanças</title>
+<style>body{font:13px/1.4 ui-monospace,Consolas,monospace;background:#111;color:#ddd;margin:12px} iframe{border:1px solid #444;display:block;margin-top:12px;height:900px} .f{color:#f77} .o{color:#7d7}</style>
+</head>
+<body>
+<p>Roda a suíte sobre <code>../index.html</code> com um GitHub falso em memória e dados fictícios gerados aqui. Nenhum dado real é usado.</p>
+<pre id="out">rodando…</pre>
+<div id="host"></div>
+<script>
+'use strict';
+// ---------- mini-framework ----------
+const lines = []; let passed = 0, failed = 0;
+async function test(name, fn) {
+  try { await fn(); passed++; lines.push('ok    ' + name); }
+  catch (e) { failed++; lines.push('FAIL  ' + name + '\n        ' + (e && e.message || e)); }
+  document.getElementById('out').textContent = lines.join('\n');
+}
+function ok(c, m) { if (!c) throw new Error(m || 'condição falsa'); }
+function eq(a, b, m) { if (a !== b) throw new Error(`${m ? m + ': ' : ''}esperado ${JSON.stringify(b)}, veio ${JSON.stringify(a)}`); }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function until(fn, what = 'condição', ms = 30000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) { try { const v = fn(); if (v) return v; } catch (_) {} await sleep(40); }
+  throw new Error('tempo esgotado esperando ' + what);
+}
+
+// ---------- GitHub falso ----------
+const repo = { files: {}, n: 0, tokens: new Set(['tok-bom']), commits: [] };
+const utf8ToB64 = t => { const b = new TextEncoder().encode(t); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
+const b64ToUtf8 = b => { const s = atob(b); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new TextDecoder().decode(u); };
+const json = (status, obj) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json' } });
+window.__mockFetch = async (url, opts = {}) => {
+  url = String(url);
+  const method = (opts.method || 'GET').toUpperCase(), auth = (opts.headers || {}).Authorization;
+  if (!url.startsWith('https://')) {   // GitHub Pages: arquivo estático do repositório
+    const f = repo.files[url.split('?')[0].split('/').pop()];
+    return f ? new Response(f.text, { status: 200 }) : new Response('não encontrado', { status: 404 });
+  }
+  const m = url.match(/^https:\/\/api\.github\.com\/repos\/([^/]+)\/([^/]+)(\/contents\/(.+))?$/);
+  if (!m) return json(404, {});
+  const tok = auth ? auth.replace(/^Bearer /, '') : null;
+  if (tok && !repo.tokens.has(tok)) return json(401, { message: 'Bad credentials' });
+  if (!m[3]) return json(200, { full_name: m[1] + '/' + m[2] });
+  const name = m[4], cur = repo.files[name];
+  if (method === 'GET') return cur ? json(200, { sha: cur.sha, encoding: 'base64', content: utf8ToB64(cur.text).replace(/(.{60})/g, '$1\n') }) : json(404, {});
+  if (method === 'PUT') {
+    if (!tok) return json(401, { message: 'Requires authentication' });
+    const body = JSON.parse(opts.body);
+    if (cur && body.sha !== cur.sha) return json(409, { message: 'is at ' + cur.sha + ' but expected ' + body.sha });
+    if (!cur && body.sha) return json(422, { message: 'sha does not match' });
+    const sha = 'sha' + (++repo.n);
+    repo.files[name] = { text: b64ToUtf8(body.content), sha };
+    repo.commits.push({ name, message: body.message });
+    return json(cur ? 200 : 201, { content: { sha } });
+  }
+  return json(405, {});
+};
+
+// ---------- app num iframe ----------
+let appHtml = null, frame = null;
+const W = () => frame.contentWindow, Dc = () => frame.contentDocument;
+const q = s => Dc().querySelector(s), qa = s => [...Dc().querySelectorAll(s)];
+async function abrir(width = 1280) {
+  appHtml = appHtml || await (await fetch('../index.html', { cache: 'no-store' })).text();
+  const stub = '<script>window.fetch=(u,o)=>parent.__mockFetch(u,o);window.__erros=[];' +
+    'addEventListener("error",e=>__erros.push(String(e.message)));' +
+    'addEventListener("unhandledrejection",e=>__erros.push("rejeição: "+(e.reason&&e.reason.message||e.reason)));<\/script>';
+  if (frame) frame.remove();   // um iframe novo por abertura: sem beforeunload no caminho
+  frame = document.createElement('iframe');
+  frame.style.width = width + 'px';
+  document.getElementById('host').append(frame);
+  await new Promise(r => { frame.onload = r; frame.srcdoc = appHtml.replace('<head>', '<head>' + stub); });
+  await until(() => q('#v-loading').hidden, 'sair do carregando');
+}
+const visible = s => { const el = q(s); return !!el && el.getClientRects().length > 0; };
+const click = s => { const el = q(s); ok(el, 'não achei ' + s); el.click(); };
+function fill(s, v) { const el = q(s); ok(el, 'não achei ' + s); el.value = v; el.dispatchEvent(new (W().Event)('input', { bubbles: true })); el.dispatchEvent(new (W().Event)('change', { bubbles: true })); }
+const txt = s => q(s).textContent;
+const semErros = () => eq(W().__erros.join(' | '), '', 'erros de JS');
+function semLixo(onde) {
+  const t = Dc().body.innerText;
+  for (const bad of ['NaN', 'undefined', 'null', 'Infinity', '[object Object]']) ok(!t.includes(bad), `${onde}: aparece "${bad}" na tela`);
+  for (const svg of qa('svg')) ok(!/NaN|Infinity|undefined/.test(svg.outerHTML), `${onde}: SVG com NaN/Infinity`);
+}
+const hasPending = () => q('#save').classList.contains('pending');
+const histN = () => { const m = txt('#save-t').match(/^(\d+)/); return m ? +m[1] : 0; };
+async function tab(v) { click(`#tabs [data-v="${v}"]`); await sleep(30); ok(visible('#v-' + v), 'aba ' + v + ' visível'); }
+function importar(obj) {
+  click('#b-import');
+  fill('#imp-text', typeof obj === 'string' ? obj : JSON.stringify(obj));
+  click('#imp-check');
+}
+
+// ---------- dados fictícios ----------
+const ymOf = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+function gerarMock() {
+  let seed = 42;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648, R = (a, b) => Math.round(a + rnd() * (b - a));
+  const hoje = new Date(), yms = [];
+  for (let k = 30; k >= 1; k--) yms.push(ymOf(new Date(hoje.getFullYear(), hoje.getMonth() - k, 1)));
+  const meses = yms.map((mes, k) => {
+    const m = { mes, saidas: R(5000, 9000), entradas: R(9000, 11000), fase: k < 12 ? 'fase A' : 'fase B', eventos: [], partes: [] };
+    if (k === 5) m.eventos.push({ tipo: 'saida', descricao: 'MARCADOR-TESTE conserto', valor: 1200 });
+    if (k === 12) { m.eventos.push({ tipo: 'entrada', descricao: 'bônus teste', valor: 3000 }); m.entradas += 3000; }
+    if (k === 15) m.marco = 'marco teste';
+    if (k === 20) m.eventos.push({ tipo: 'nota', descricao: 'nota teste' });
+    if (k === 25) m.partes = [{ descricao: 'Salário teste', valor: 9000 }, { descricao: 'Extra teste', valor: m.entradas - 9000 }];
+    return m;
+  });
+  return {
+    versao: 1,
+    meta: { renda_liquida: 10000, aporte_mensal: 1000, nascimento: 2000 },
+    fases: { 'fase A': '#8FA2FF', 'fase B': '#E6C36A' },
+    meses,
+    faturas: yms.map(mes => ({ mes, valor: R(1500, 3500) })),
+    contas: [['Moradia', 'Moradia fixa teste', 1500], ['Moradia', 'Energia teste', 150], ['Assinaturas', 'Serviço teste', 40], ['Transporte', 'Ônibus teste', 200, 'mensal'], ['Bem-estar', 'Plano teste', 300], ['Lazer', 'Clube teste', 90]]
+      .map(([categoria, nome, valor, obs]) => ({ categoria, nome, valor, ...(obs ? { obs } : {}) })),
+    aportes: yms.slice(-8).map(mes => ({ data: mes + '-10', ativo: 'Tesouro teste', classe: 'Renda fixa', valor: 1000 })),
+    posicoes: [
+      { ativo: 'TSTE3', classe: 'Ações', qtd: 100, pm: 20, variacao: 10, proventos: 50 },
+      { ativo: 'TSTF3', classe: 'Ações', qtd: 50, pm: 30, variacao: -5, proventos: 20 },
+      { ativo: 'TSTX', classe: 'Stocks', qtd: 10, pm: 50, variacao: 15, moeda: 'USD' },
+      { ativo: 'FIIT11', classe: 'FIIs', qtd: 10, pm: 100, variacao: -3 },
+      { ativo: 'Cripto teste', classe: 'Reserva de valor', valor: 3000 },
+      { ativo: 'Tesouro teste', classe: 'Renda fixa', valor: 4000 },
+    ],
+    classes: [['Ações', 40, '#8FA2FF'], ['Stocks', 20, '#7FC8F8'], ['Renda fixa', 25, '#4FD1B5'], ['FIIs', 5, '#F5A25D'], ['Reserva de valor', 10, '#E879A6']].map(([nome, objetivo, cor]) => ({ nome, objetivo, cor })),
+    proventos: yms.slice(-10).map(mes => ({ mes, valor: R(20, 120) })),
+    cambio: { USD: 5 },
+    patrimonio: { reserva: 12000, a_receber: [{ descricao: 'Empréstimo teste', valor: 4000, previsao: yms[29] }], bens: [{ descricao: 'Bem teste', valor: 9000, obs: 'estimado' }] },
+  };
+}
+const MOCK = gerarMock();
+const SENHA = 'cavalo bateria grampo correto azul', SENHA2 = 'outra frase bem comprida aqui';
+
+// ---------- suíte ----------
+(async () => {
+  try { await new Promise(r => { const d = indexedDB.deleteDatabase('log-de-financas'); d.onsuccess = d.onerror = d.onblocked = r; }); } catch (_) {}
+  await abrir();
+
+  // --- cifra ---
+  const ACC = 'Ação, coração, pão, maçã, ü, ñ, 日本語, emoji 🧪 — “aspas”';
+  await test('base64 ida e volta com acentos e quebras de linha', () => {
+    eq(W().b64ToText(W().textToB64(ACC)), ACC);
+    eq(W().b64ToText(W().textToB64(ACC.repeat(10)).replace(/(.{60})/g, '$1\n')), ACC.repeat(10));
+  });
+  let mat, env;
+  await test('cifra ida e volta', async () => {
+    mat = await W().newKeyMaterial(SENHA);
+    env = await W().encryptWith(mat, JSON.stringify({ x: ACC }));
+    eq((await W().decryptWithPassword(SENHA, env)).plaintext, JSON.stringify({ x: ACC }));
+  });
+  await test('envelope no formato combinado (600 mil iterações, salt 16, IV 12)', () => {
+    const e = JSON.parse(env);
+    eq(Object.keys(e).sort().join(','), 'ct,iter,iv,kdf,salt,v');
+    eq(e.kdf, 'PBKDF2-SHA256'); eq(e.iter, 600000);
+    eq(atob(e.salt).length, 16); eq(atob(e.iv).length, 12);
+    ok(!env.includes('Ação'), 'texto aberto no envelope');
+  });
+  await test('senha errada é recusada', async () => {
+    let err; try { await W().decryptWithPassword(SENHA + 'x', env); } catch (e) { err = e; }
+    eq(err && err.message, 'WRONG_PASSWORD');
+  });
+  await test('texto cifrado adulterado é recusado', async () => {
+    const e = JSON.parse(env), b = atob(e.ct).split(''); b[0] = String.fromCharCode(b[0].charCodeAt(0) ^ 1); e.ct = btoa(b.join(''));
+    let err; try { await W().decryptWithPassword(SENHA, JSON.stringify(e)); } catch (x) { err = x; }
+    eq(err && err.message, 'WRONG_PASSWORD');
+  });
+  await test('iterações abaixo do mínimo são recusadas', async () => {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const fraco = await W().encryptWith({ key: await W().deriveKey(SENHA, salt, 1000), salt, iter: 1000 }, 'x');
+    let err; try { await W().decryptWithPassword(SENHA, fraco); } catch (x) { err = x; }
+    eq(err && err.message, 'BAD_ENVELOPE');
+  });
+  await test('IV novo a cada gravação, mesmo salt no arquivo', async () => {
+    const a = JSON.parse(await W().encryptWith(mat, 'x')), b = JSON.parse(await W().encryptWith(mat, 'x'));
+    ok(a.iv !== b.iv && a.ct !== b.ct, 'IV repetido'); eq(a.salt, b.salt);
+  });
+
+  // --- configuração inicial ---
+  await test('sem cofre.enc abre a configuração', () => { ok(visible('#v-setup')); ok(!visible('#hdr'), 'cabeçalho escondido'); });
+  await test('configuração valida senha curta e senhas diferentes', () => {
+    fill('#s-token', 'tok-bom'); fill('#s-owner', 'dono'); fill('#s-repo', 'financas');
+    fill('#s-pass', 'curta'); fill('#s-pass2', 'curta'); click('#s-ok');
+    ok(/8 caracteres/.test(txt('#s-err')), txt('#s-err'));
+    fill('#s-pass', SENHA); fill('#s-pass2', SENHA + '!'); click('#s-ok');
+    ok(/não conferem/.test(txt('#s-err')), txt('#s-err'));
+  });
+  await test('configuração recusa token inválido sem gravar nada', async () => {
+    fill('#s-token', 'tok-ruim'); fill('#s-pass2', SENHA); click('#s-ok');
+    await until(() => /Token inválido/.test(txt('#s-err')), 'erro de token');
+    eq(Object.keys(repo.files).length, 0);
+  });
+  await test('configuração grava financas.enc e cofre.enc cifrados e mostra a tela vazia', async () => {
+    fill('#s-token', 'tok-bom'); click('#s-ok');
+    await until(() => visible('#v-vazio'), 'tela vazia');
+    ok(repo.files['financas.enc'] && repo.files['cofre.enc'], 'arquivos criados');
+    ok(!repo.files['cofre.enc'].text.includes('tok-bom'), 'token em texto aberto');
+    const v = JSON.parse((await W().decryptWithPassword(SENHA, repo.files['cofre.enc'].text)).plaintext);
+    eq(v.token, 'tok-bom'); eq(v.owner, 'dono'); eq(v.repo, 'financas');
+    semLixo('vazio'); semErros();
+  });
+
+  // --- importar ---
+  await test('JSON inválido mostra erro e não habilita Aplicar', () => {
+    importar('{ isso não é json');
+    ok(/JSON inválido/.test(txt('#imp-err'))); ok(q('#imp-apply').disabled);
+    q('#d-import').close();
+  });
+  await test('JSON com esquema errado lista os erros', () => {
+    importar({ versao: 2, meses: [{ mes: '2030-13', saidas: -1 }], faturas: 'x' });
+    const e = txt('#imp-err');
+    ok(/versao/.test(e) && /AAAA-MM/.test(e) && /lista/.test(e), e); ok(q('#imp-apply').disabled);
+    q('#d-import').close();
+  });
+  await test('importar dados fictícios: prévia, aplicar e uma alteração pendente', () => {
+    importar(MOCK);
+    const p = txt('#imp-prev');
+    ok(/Meses \(30\)/.test(p) && /Faturas \(30\)/.test(p) && /Posições \(6\)/.test(p), p.slice(0, 200));
+    ok(!q('#imp-apply').disabled); click('#imp-apply');
+    ok(visible('#v-geral'), 'visão geral'); eq(histN(), 1); ok(hasPending());
+    semErros();
+  });
+  await test('reimportar o mesmo arquivo diz "Nada muda"', () => {
+    importar(MOCK);
+    ok(/Nada muda/.test(txt('#imp-prev')), txt('#imp-prev')); ok(q('#imp-apply').disabled);
+    q('#d-import').close();
+  });
+  await test('modelo de exemplo gera prévia válida', () => {
+    click('#b-import'); click('#imp-model');
+    ok(!q('#imp-prev').hidden && !txt('#imp-err'), txt('#imp-err'));
+    q('#d-import').close();
+  });
+
+  // --- abas ---
+  for (const v of ['geral', 'meses', 'contas', 'cartao', 'invest', 'proj'])
+    await test(`aba ${v} sem NaN, undefined ou null`, async () => { await tab(v); semLixo(v); semErros(); });
+
+  await test('Investimentos: abrir cada classe e os detalhes recolhidos sem lixo', async () => {
+    await tab('invest');
+    for (const n of MOCK.classes.map(c => c.nome)) { click(`[data-cls="${n}"]`); ok(q('.cls-body'), 'tabela da classe ' + n); semLixo('classe ' + n); }
+    qa('#v-invest details').forEach(d => d.open = true); await sleep(50);
+    ok(q('#ch-prov svg'), 'gráfico de proventos'); semLixo('detalhes'); semErros();
+  });
+
+  // --- filtros de período ---
+  await test('filtro de período 3m e Tudo na tabela de meses', async () => {
+    await tab('geral');
+    q('#rng-recent [data-v="3"]').click();
+    eq(qa('#recent tr[data-ym]').length, 3);
+    q('#rng-recent [data-v="0"]').click();
+    eq(qa('#recent tr[data-ym]').length, 30);
+  });
+  await test('intervalo personalizado mostra os seletores e recorta', async () => {
+    q('#rng-recent [data-v="c"]').click();
+    ok(!q('#rng-recent .cust').hidden);
+    const rf = q('#rng-recent .rf'); rf.value = '25'; rf.dispatchEvent(new (W().Event)('change'));
+    eq(qa('#recent tr[data-ym]').length, 5);
+  });
+  await test('clicar na mesma coluna do gráfico desmarca', () => {
+    const hit = q('#ch-flow .hit'); hit.dispatchEvent(new (W().MouseEvent)('click', { bubbles: true }));
+    ok(txt('#pick-flow').length > 0, 'detalhe do mês');
+    q('#ch-flow .hit').dispatchEvent(new (W().MouseEvent)('click', { bubbles: true }));
+    eq(txt('#pick-flow'), '');
+  });
+  await test('fases começam desligadas e o chip liga e desliga', async () => {
+    await tab('meses');
+    eq(qa('#mlist .era').length, 0, 'fases visíveis por padrão');
+    q('#v-meses .fase-chips [data-f="fase A"]').click();
+    eq(qa('#mlist .era').length, 12);
+    q('#v-meses .fase-chips [data-f="fase A"]').click();
+    eq(qa('#mlist .era').length, 0);
+  });
+
+  // --- meses ---
+  await test('clicar no mês abre o painel e clicar de novo fecha', () => {
+    const ym = MOCK.meses[5].mes;
+    q(`#mlist tr[data-ym="${ym}"]`).click(); ok(visible('#mdetail')); ok(/MARCADOR-TESTE/.test(txt('#mdetail')));
+    q(`#mlist tr[data-ym="${ym}"]`).click(); ok(!visible('#mdetail'));
+  });
+  await test('busca nas anotações filtra os meses', () => {
+    fill('#q', 'marcador'); eq(qa('#mlist tr[data-ym]').length, 1);
+    fill('#q', ''); eq(qa('#mlist tr[data-ym]').length, 30);
+  });
+  await test('editar mês: valor inválido dá erro, válido altera', () => {
+    const ym = MOCK.meses[29].mes;
+    q(`#mlist tr[data-ym="${ym}"]`).click(); click('#b-edit');
+    const f = q('#f-mes'); f.saidas.value = 'abc'; click('#mes-ok');
+    ok(/Saídas/.test(txt('#mes-err')), txt('#mes-err'));
+    f.saidas.value = '7.777'; click('#mes-ok');
+    ok(/7\.777/.test(txt('#mdetail')), 'valor novo no painel'); eq(histN(), 2);
+  });
+  await test('lançar mês novo', () => {
+    click('#b-new'); const f = q('#f-mes');
+    f.saidas.value = '6.000'; f.entradas.value = '9.000'; f.fatura.value = '2.000'; click('#mes-ok');
+    eq(qa('#mlist tr[data-ym]').length, 31); eq(histN(), 3); semLixo('mês novo'); semErros();
+  });
+
+  // --- contas ---
+  await test('contas: adicionar, validar e remover', async () => {
+    await tab('contas');
+    click('#b-conta'); const f = q('#f-conta');
+    f.categoria.value = 'Lazer'; f.nome.value = 'Conta nova teste'; f.valor.value = 'x'; click('#conta-ok');
+    ok(/Valor/.test(txt('#conta-err')));
+    f.valor.value = '55'; click('#conta-ok');
+    ok(/Conta nova teste/.test(txt('#tcontas')));
+    const b = qa('#tcontas tr').find(tr => /Conta nova teste/.test(tr.textContent)).querySelector('[data-del]'); b.click();
+    ok(!/Conta nova teste/.test(txt('#tcontas')));
+  });
+
+  // --- cartão ---
+  await test('cartão: média móvel liga e desliga; coluna mostra as médias', async () => {
+    await tab('cartao');
+    const n = qa('#ch-fat polyline').length;
+    q('#ma-chips [data-n="3"]').click(); eq(qa('#ch-fat polyline').length, n + 1);
+    q('#ma-chips [data-n="3"]').click(); eq(qa('#ch-fat polyline').length, n);
+    qa('#ch-fat .hit').at(-1).dispatchEvent(new (W().MouseEvent)('click', { bubbles: true }));
+    ok(/média 12m/.test(txt('#pick-fat')));
+  });
+
+  // --- investimentos ---
+  await test('aporte: validação e inclusão', async () => {
+    await tab('invest');
+    click('#b-aporte'); const f = q('#f-aporte');
+    f.ativo.value = 'TSTE3'; f.classe.value = 'Ações'; f.valor.value = '0'; click('#aporte-ok');
+    ok(/maior que zero/.test(txt('#aporte-err')));
+    f.valor.value = '500'; click('#aporte-ok');
+    q('#v-invest details:last-of-type').open = true; await sleep(30);
+    ok(/TSTE3/.test(txt('#laportes')));
+  });
+  const somaOnde = () => qa('#onde .ap li .num').reduce((s, el) => s + Number(el.textContent.replace(/[^\d]/g, '')), 0);
+  await test('próximo aporte: a divisão soma o valor digitado (reserva incompleta)', () => {
+    fill('#ap-prox', '3.000');
+    eq(somaOnde(), 3000);
+    ok(/Reserva de emergência/.test(txt('#onde')), 'reserva recebe primeiro');
+  });
+  await test('próximo aporte: com reserva completa vai só para classes abaixo do alvo', () => {
+    importar({ versao: 1, patrimonio: { reserva: 200000 } }); click('#imp-apply');
+    fill('#ap-prox', '3.000');
+    const itens = qa('#onde .ap li'); ok(itens.length >= 1, 'itens');
+    ok(!/Reserva de emergência/.test(qa('#onde .ap li').map(l => l.textContent).join(' ')), 'reserva não recebe');
+    ok(Math.abs(somaOnde() - 3000) <= 50 * itens.length, 'soma ' + somaOnde());
+    click('#toast-undo');
+  });
+  await test('ajustar alvo registra alteração; câmbio inválido é recusado', () => {
+    const n = histN();
+    fill('#onde [data-alvo="FIIs"]', '7'); eq(histN(), n + 1);
+    click('[data-cls="Stocks"]');
+    fill('#fx-usd', 'abc'); eq(histN(), n + 1, 'câmbio inválido mudou algo');
+    fill('#fx-usd', '5,25'); eq(histN(), n + 2);
+  });
+  await test('recebimento parcial move de "a receber" para a reserva sem mudar o patrimônio', () => {
+    const tot = () => q('#ikpis .kpi .val').textContent;
+    const antes = tot();
+    click('#b-receb'); const f = q('#f-receb');
+    f.valor.value = '99999'; click('#receb-ok'); ok(/entre 0/.test(txt('#receb-err')));
+    f.valor.value = '1.000'; click('#receb-ok');
+    eq(tot(), antes, 'patrimônio total');
+    ok(/R\$ 3\.000/.test(txt('#fora')), 'a receber caiu para 3.000');
+    semLixo('após recebimento'); semErros();
+  });
+
+  // --- projeções ---
+  await test('projeções nos extremos sem NaN', async () => {
+    await tab('proj');
+    for (const [id, v] of [['#nh', '50'], ['#nr', '0'], ['#ni', '15'], ['#nin', '0'], ['#nout', '0'], ['#n0', '5000000'], ['#nr', '40'], ['#nh', '1']]) { fill(id, v); semLixo(`projeção ${id}=${v}`); }
+    ok(+q('#p0').max >= 5000000, 'barra estendida');
+    semErros();
+  });
+
+  // --- desfazer e histórico ---
+  await test('desfazer pelo aviso volta a última alteração', async () => {
+    await tab('contas');
+    const n = histN(); const linha = qa('#tcontas [data-del]')[0]; linha.click();
+    eq(histN(), n + 1); click('#toast-undo'); eq(histN(), n);
+  });
+  await test('"Voltar a antes disto" desfaz a alteração e as mais novas', () => {
+    const n = histN(); click('#save');
+    const bts = qa('#hist-list [data-back]'); eq(bts.length, n);
+    bts[0].click();   // mais nova primeiro
+    eq(histN(), n - 1); q('#d-hist').close();
+  });
+
+  // --- salvar ---
+  await test('Salvar grava financas.enc cifrado, com o sha atual e sem dados na mensagem', async () => {
+    const sha0 = repo.files['financas.enc'].sha;
+    click('#b-save');
+    await until(() => txt('#save-t') === 'Salvo', 'salvo');
+    const f = repo.files['financas.enc'];
+    ok(f.sha !== sha0, 'sha mudou');
+    ok(!/MARCADOR|TSTE3|teste/i.test(f.text), 'texto aberto no arquivo');
+    const d = JSON.parse((await W().decryptWithPassword(SENHA, f.text)).plaintext);
+    eq(d.meses.length, 31); ok(d.meses.some(m => m.eventos.some(e => /MARCADOR-TESTE/.test(e.descricao))));
+    for (const c of repo.commits) ok(['Initialize data', 'Initialize vault', 'Update data', 'Update vault'].includes(c.message), 'mensagem de commit: ' + c.message);
+    ok(q('#b-save').disabled); semErros();
+  });
+  await test('conflito: se o arquivo mudou em outro lugar, nada é sobrescrito', async () => {
+    const outro = repo.files['financas.enc'];
+    repo.files['financas.enc'] = { text: outro.text, sha: 'sha-externo' };
+    await tab('contas'); qa('#tcontas [data-del]')[0].click();
+    click('#b-save');
+    await until(() => txt('#save-t') === 'Erro ao salvar', 'erro');
+    eq(repo.files['financas.enc'].sha, 'sha-externo');
+    click('#save'); ok(/outro dispositivo/.test(txt('#hist-err')), txt('#hist-err'));
+    click('#hist-discard');
+    ok(!hasPending() || txt('#save-t') === 'Erro ao salvar');
+    repo.files['financas.enc'] = outro;
+  });
+  await test('Descartar tudo volta ao último salvo', async () => {
+    const antes = qa('#tcontas tr').length;
+    qa('#tcontas [data-del]')[0].click(); qa('#tcontas [data-del]')[0].click();
+    eq(histN(), 2);
+    click('#save'); click('#hist-discard');
+    eq(qa('#tcontas tr').length, antes); eq(histN(), 0);
+  });
+  await test('Bloquear com alterações pede para salvar', () => {
+    qa('#tcontas [data-del]')[0].click();
+    click('#b-lock'); ok(q('#d-sair').open); ok(/1 alteração/.test(txt('#sair-t')));
+    q('#d-sair').close(); click('#save'); click('#hist-discard');
+  });
+  await test('Exportar entrega um JSON reimportável', () => {
+    click('#b-export'); const o = JSON.parse(q('#exp-text').value);
+    eq(o.versao, 1); eq(o.meses.length, 31); q('#d-export').close();
+    importar(o); ok(/Nada muda/.test(txt('#imp-prev')), txt('#imp-prev')); q('#d-import').close();
+  });
+
+  // --- celular ---
+  await test('largura de celular (390 px) sem rolagem horizontal em nenhuma aba', async () => {
+    frame.style.width = '390px'; await sleep(250);
+    for (const v of ['geral', 'meses', 'contas', 'cartao', 'invest', 'proj']) {
+      await tab(v); await sleep(30);
+      const sw = Dc().documentElement.scrollWidth; ok(sw <= 392, `aba ${v}: largura ${sw}`);
+      semLixo('celular ' + v);
+    }
+    frame.style.width = '1280px'; semErros();
+  });
+
+  // --- entrar de novo ---
+  await test('reabrir pede a senha; senha errada é recusada', async () => {
+    await abrir();
+    ok(visible('#v-login')); ok(!visible('#hdr'));
+    fill('#l-pass', 'senha errada qualquer'); click('#l-ok');
+    await until(() => txt('#l-err') === 'Senha incorreta', 'erro de senha');
+  });
+  await test('senha certa abre os dados salvos', async () => {
+    fill('#l-pass', SENHA); click('#l-ok');
+    await until(() => visible('#v-geral'), 'visão geral');
+    await tab('meses'); eq(qa('#mlist tr[data-ym]').length, 31);
+    eq(txt('#save-t'), 'Salvo'); semErros();
+  });
+  await test('token expirado: dados abrem, aviso aparece, salvar falha até trocar o token', async () => {
+    repo.tokens.delete('tok-bom'); repo.tokens.add('tok-novo');
+    await abrir(); fill('#l-pass', SENHA); click('#l-ok');
+    await until(() => visible('#v-geral'), 'visão geral');
+    ok(visible('#banner'), 'aviso de token');
+    await tab('contas'); qa('#tcontas [data-del]')[0].click(); click('#b-save');
+    await until(() => txt('#save-t') === 'Erro ao salvar', 'erro ao salvar');
+    click('#banner-btn'); fill('#t-token', 'tok-novo'); click('#t-ok');
+    await until(() => !q('#d-token').open, 'diálogo fecha');
+    const v = JSON.parse((await W().decryptWithPassword(SENHA, repo.files['cofre.enc'].text)).plaintext); eq(v.token, 'tok-novo');
+    click('#b-save'); await until(() => txt('#save-t') === 'Salvo', 'salvo');
+    ok(!visible('#banner')); semErros();
+  });
+  await test('trocar senha: a antiga deixa de abrir, a nova abre', async () => {
+    click('#b-settings'); click('#set-pass');
+    fill('#p-pass', SENHA2); fill('#p-pass2', SENHA2); click('#p-ok');
+    await until(() => !q('#d-pass').open, 'diálogo fecha');
+    await abrir(); fill('#l-pass', SENHA); click('#l-ok');
+    await until(() => txt('#l-err') === 'Senha incorreta', 'senha antiga recusada');
+    fill('#l-pass', SENHA2); click('#l-ok');
+    await until(() => visible('#v-geral'), 'abre com a nova');
+  });
+  await test('"Lembrar neste dispositivo" abre sem senha e Bloquear esquece', async () => {
+    await abrir(); q('#l-remember').checked = true; fill('#l-pass', SENHA2); click('#l-ok');
+    await until(() => visible('#v-geral'), 'abre');
+    const lembrado = () => new Promise(r => { const o = indexedDB.open('log-de-financas', 1);
+      o.onupgradeneeded = () => o.result.createObjectStore('keys');
+      o.onsuccess = () => { const g = o.result.transaction('keys').objectStore('keys').get('device'); g.onsuccess = () => { o.result.close(); r(!!g.result); }; g.onerror = () => { o.result.close(); r(false); }; };
+      o.onerror = () => r(false); });
+    for (let i = 0; i < 100 && !(await lembrado()); i++) await sleep(50);
+    ok(await lembrado(), 'chaves guardadas no IndexedDB');
+    await abrir(); ok(visible('#v-geral'), 'abriu sem senha');
+    click('#b-lock');
+    await until(() => { try { return Dc().readyState === 'complete' && visible('#v-login'); } catch (_) { return false; } }, 'tela de senha após bloquear');
+    await abrir(); ok(visible('#v-login'), 'pede senha de novo');
+    semErros();
+  });
+  await test('configuração recusa sobrescrever um repositório já configurado', async () => {
+    const cofre = repo.files['cofre.enc']; delete repo.files['cofre.enc'];
+    await abrir(); ok(visible('#v-setup'));
+    repo.files['cofre.enc'] = cofre;
+    fill('#s-token', 'tok-novo'); fill('#s-owner', 'dono'); fill('#s-repo', 'financas'); fill('#s-pass', SENHA); fill('#s-pass2', SENHA); click('#s-ok');
+    await until(() => /já está configurado/.test(txt('#s-err')), 'recusa');
+    eq(repo.files['cofre.enc'], cofre);
+  });
+
+  const res = { passed, failed, lines };
+  document.getElementById('out').innerHTML = lines.map(l => `<span class="${l.startsWith('ok') ? 'o' : 'f'}">${l.replace(/[&<]/g, c => c === '&' ? '&amp;' : '&lt;')}</span>`).join('\n') + `\n\n${passed} ok, ${failed} falhas`;
+  try { await fetch('/resultado', { method: 'POST', body: JSON.stringify(res) }); } catch (_) {}
+})().catch(async e => {
+  lines.push('ERRO GERAL ' + (e && e.stack || e)); failed++;
+  try { await fetch('/resultado', { method: 'POST', body: JSON.stringify({ passed, failed, lines }) }); } catch (_) {}
+});
+</script>
+</body>
+</html>

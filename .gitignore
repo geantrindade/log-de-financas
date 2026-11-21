@@ -1,0 +1,7 @@
+node_modules/
+*.log
+.DS_Store
+Thumbs.db
+# dados em texto aberto nunca entram aqui
+*.json
+__pycache__/
