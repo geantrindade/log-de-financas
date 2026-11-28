@@ -1,12 +1,14 @@
 # Log de finanças
 
 Painel pessoal de finanças: fluxo mensal, contas fixas, cartão, investimentos e projeções.
-Roda inteiro no navegador, no GitHub Pages. Não tem backend, etapa de build nem script de terceiros.
+Roda inteiro no navegador, no GitHub Pages. Não tem backend nem etapa de build.
+O único código de terceiros é o pdf.js, copiado em `vendor/`, sem CDN.
 Segue o mesmo esquema do [log-de-ideias](https://github.com/geantrindade/log-de-ideias).
 
 ## Como funciona
 
-- `index.html` é o app inteiro (HTML, CSS e JS puro).
+- `index.html` é o app (HTML, CSS e JS puro).
+- `leitor-pdf.js` lê os PDFs do Nubank e monta uma importação; `vendor/` tem o pdf.js 4.10.38.
 - `financas.enc` guarda os dados, cifrados com a sua senha.
 - `cofre.enc` guarda um token fine-grained do GitHub, cifrado com a mesma senha.
 - Os dois arquivos são criados pelo próprio site. Nunca são escritos à mão.
@@ -54,13 +56,14 @@ O texto aberto nunca passa pelo git:
 3. Toque em **Salvar**. Os dados vão para o repositório já cifrados.
 4. Apague o `financas-export.json` do computador.
 
-O `.gitignore` bloqueia qualquer `.json`, como segunda barreira.
+O `.gitignore` bloqueia qualquer `.json` e `.pdf`, como segunda barreira. A varredura reprova se um deles for versionado mesmo assim.
 
 ## Importar (formato v1)
 
 **Importar** aceita um JSON com `"versao": 1` e qualquer subconjunto destas seções:
 `meta`, `fases`, `meses`, `faturas`, `contas` (com `"remover": true`), `aportes`, `posicoes`, `classes`,
 `proventos`, `cambio` e `patrimonio` (`reserva`, `a_receber`, `bens`, `recebidos`).
+O leitor de PDFs usa ainda `importados`, `regras`, `aportes_periodo`, `faturas_substituir` e `meta.posicoes_em`.
 O botão "Colar modelo de exemplo" mostra o formato com valores fictícios.
 
 - Nada muda antes de você conferir a prévia e tocar em Aplicar.
@@ -68,6 +71,24 @@ O botão "Colar modelo de exemplo" mostra o formato com valores fictícios.
 - Reimportar o mesmo arquivo mostra "Nada muda".
 - Um mês, uma fatura ou um provento que já existe é atualizado. Aporte repetido (mesma data, ativo e valor) é ignorado.
 - Posição com `qtd: 0` sai da carteira. Valor a receber ou bem com `valor: 0` é removido.
+
+## Leitor de PDFs
+
+Em **Importar**, escolha um ou mais PDFs:
+- fatura do cartão Nubank;
+- extrato da conta Nubank;
+- nota de negociação NuInvest;
+- histórico de conversões da Binance ("Convert Order History").
+
+Os PDFs são lidos no navegador e não vão a lugar nenhum. O leitor confere as somas com os totais do PDF.
+Ele lista o que precisa de decisão em "A revisar" e monta a importação. Nada muda antes da prévia e do Aplicar.
+"Sempre assim" guarda a decisão em `regras`, dentro do `financas.enc`.
+Regras pessoais (instituições, contas próprias, tickers renomeados em `regras.renomeados`) ficam só ali, nunca no código.
+
+- A fatura conta no mês das compras, o mês anterior ao do pagamento.
+- Aportes vêm das notas de negociação e das conversões de cripto, nunca do Pix para a corretora.
+- No período coberto pelos extratos, os aportes do log antigo e de PDF são substituídos pelos reais; os digitados à mão e os de histórico ficam.
+- Compras até `meta.posicoes_em` (data em que a carteira foi digitada) viram só aporte, sem somar de novo na carteira.
 
 **Exportar** baixa todos os dados em texto aberto. Guarde fora do repositório e apague depois.
 
@@ -97,6 +118,20 @@ Os alvos ficam em "Ajustar alvos". O campo "Próximo aporte" só simula a divis�
 - Inflação padrão: IPCA de 12 meses até out/2026, 4,63% (IBGE).
 - Independência: gasto anual ÷ 4%. É uma regra prática baseada em dados dos EUA, não uma garantia.
 
+## Teste local
+
+Para usar o site na sua máquina, com os seus dados e sem risco de gravar por engano:
+
+1. `git pull` na pasta do repositório, para trazer o `cofre.enc`.
+2. `python -m http.server 8000` na mesma pasta.
+3. Abra <http://localhost:8000> e entre com a senha. Os dados vêm do `financas.enc` do GitHub.
+4. Importe PDFs ou JSON à vontade. Fechar a aba sem salvar descarta tudo.
+
+
+Aberto em `localhost` ou `127.0.0.1`, o site mostra "Teste local" e desabilita o Salvar.
+Gravar exige "Salvar mesmo assim" e uma confirmação, a cada vez, com o aviso de que isto grava no repositório de verdade.
+A mesma confirmação vale para a configuração inicial, a troca de token e a troca de senha.
+
 ## Trocar token, trocar senha, bloquear
 
 - ⚙ → **Trocar token**: quando o token expira, os dados continuam visíveis e um aviso oferece a troca.
@@ -105,7 +140,9 @@ Os alvos ficam em "Ajustar alvos". O campo "Próximo aporte" só simula a divis�
 
 ## Testes
 
-`tests/testes.html` roda 53 checagens sobre o `index.html`. Usa um GitHub falso em memória e dados fictícios gerados no próprio teste.
+`tests/mock.test.js` roda 40 checagens do leitor (`montar`) com documentos fictícios. Roda com `node tests/mock.test.js` ou, sem Node, por `tests/mock.html`.
+
+`tests/testes.html` roda 60 checagens sobre o `index.html`. Usa um GitHub falso em memória e dados fictícios gerados no próprio teste.
 Cobre:
 - cifra: ida e volta, senha errada, adulteração, iterações abaixo do mínimo e IV novo;
 - configuração inicial;
@@ -116,19 +153,23 @@ Cobre:
 - extremos da projeção;
 - desfazer, histórico, salvar, conflito, descartar e bloquear;
 - reabrir com senha, token expirado, troca de senha e "lembrar";
+- leitor: pdf.js de `vendor/` lendo um PDF gerado no teste, `aportes_periodo`, `faturas_substituir` e aporte manual;
+- trava de teste local;
 - largura de celular (390 px) e ausência de erros de JS.
 
 ```
 python tests/rodar.py
 ```
 
-O script usa só a biblioteca padrão do Python e o Chrome ou o Edge instalado, sem janela.
+`rodar.py` roda as duas páginas. Usa só a biblioteca padrão do Python e o Chrome ou o Edge instalado, sem janela.
 Também dá para abrir `tests/testes.html` por um servidor local e ver o resultado na página.
 
 ## Varredura antes de cada commit
 
 `tests/varredura.py` reprova se:
 - algum arquivo fora da lista esperada for para o repositório;
+- algum `.pdf` ou `.json` estiver versionado, mesmo com `git add -f`;
+- o pdf.js em `vendor/` não tiver o hash da versão 4.10.38;
 - algum `.enc` não for um envelope cifrado válido;
 - o estado inicial do `index.html` não for o vazio;
 - algum valor ou nome do arquivo de referência local aparecer em arquivos ou mensagens de commit.

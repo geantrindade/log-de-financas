@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><title>mock.test.js no navegador</title>
+<style>body{font:13px/1.4 ui-monospace,Consolas,monospace;background:#111;color:#ddd;margin:12px}</style></head>
+<body>
+<p>Roda <code>tests/mock.test.js</code> (dados fictícios) sem Node: <code>require('../leitor-pdf.js')</code> devolve o <code>window.LeitorPDF</code> carregado abaixo.</p>
+<pre id="out">rodando…</pre>
+<script src="../leitor-pdf.js"></script>
+<script>
+(async () => {
+  const lines = [];
+  try {
+    const code = await (await fetch('mock.test.js', { cache: 'no-store' })).text();
+    new Function('require', 'console', code)(p => { if (!/leitor-pdf\.js$/.test(p)) throw new Error('require inesperado: ' + p); return window.LeitorPDF; },
+      { log: s => lines.push(...String(s).split('\n')) });
+  } catch (e) { lines.push('FAIL erro ao rodar: ' + (e && e.stack || e)); }
+  const casos = lines.filter(l => /^(OK|FAIL)/.test(l));
+  const res = { passed: casos.filter(l => l.startsWith('OK')).length, failed: casos.filter(l => l.startsWith('FAIL')).length,
+    lines: casos.map(l => l.replace(/^OK  /, 'ok    ').replace(/^FAIL /, 'FAIL  ')) };
+  document.getElementById('out').textContent = lines.join('\n');
+  try { await fetch('/resultado', { method: 'POST', body: JSON.stringify(res) }); } catch (_) {}
+})();
+</script>
+</body>
+</html>

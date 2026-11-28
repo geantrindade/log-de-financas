@@ -1,0 +1,101 @@
+// Dados fictícios: exercita montar() sem PDFs reais.
+// Rode com `node tests/mock.test.js` ou, sem Node, pelo navegador com `python tests/rodar.py`.
+const L = require('../leitor-pdf.js'); const out = []; const ok = (c, m) => out.push((c ? 'OK  ' : 'FAIL') + ' ' + m);
+const S = {meses: [{mes: '2030-01', saidas: 1000, entradas: 5000}], faturas: [], aportes: [], importados: ['nota:9:2030-01-05'],
+  posicoes: [{ativo: 'AAAA3', classe: 'Ações', qtd: 10, pm: 10, variacao: 0, proventos: 0, moeda: 'BRL'}], classes: [{nome: 'Ações'}, {nome: 'Stocks'}]};
+const mov = (data, sentido, tipo, contraparte, valor, propria=false) => ({data, sentido, tipo, contraparte, valor, propria});
+const ext = (de, ate, movs) => ({tipo: 'extrato', de, ate, movs, conferido: true});
+const docs = [
+  ext('2030-01-01', '2030-01-31', [mov('2030-01-02','in','Transferência recebida pelo Pix','CONTA PROPRIA BANCO X',5000,true), mov('2030-01-03','out','Transferência enviada pelo Pix','LOJA',200),
+    mov('2030-01-10','out','Pagamento de fatura','',800), mov('2030-01-11','in','Reembolso recebido pelo Pix','FULANO',50), mov('2030-01-12','out','Transferência enviada pelo Pix','CORRETORA Y',1000),
+    mov('2030-01-13','in','Crédito em conta','',7), mov('2030-01-14','out','Transferência enviada pelo Pix','CONTA PROPRIA BANCO Z',4000,true)]),
+  ext('2030-02-01', '2030-02-28', [mov('2030-02-02','in','Transferência recebida pelo Pix','CONTA PROPRIA BANCO X',5100,true), mov('2030-02-10','out','Pagamento de fatura','',900)]),
+  ext('2030-03-01', '2030-03-15', [mov('2030-03-02','out','Transferência enviada pelo Pix','LOJA',10)]),
+  {tipo: 'fatura', vencimento: '2030-03-10', total: 700, compras: 700, transacoes: [{data:'2030-02-20', desc:'X', valor:700}], conferido: true},
+  {tipo: 'nota', conferido: true, pregoes: [
+    {data: '2030-01-05', numero: '9', negocios: [{cv:'C', ativo:'AAAA3', qtd:10, valor:100}], conferido: true},
+    {data: '2030-02-05', numero: '10', negocios: [{cv:'C', ativo:'AAAA3', qtd:10, valor:300}, {cv:'C', ativo:'BBBB11', qtd:1, valor:100}, {cv:'V', ativo:'ZZZZ3', qtd:5, valor:50}], conferido: true}]},
+  {tipo: 'fatura', vencimento: '2030-04-10', total: -20, compras: 0, transacoes: [], conferido: false}];
+let r = L.montar(docs, S, {fatura: 'pagamento', contrapartes: []});
+const m = k => r.json.meses.find(x => x.mes === k);
+ok(m('2030-01').saidas === 200 + 800, 'jan: gasto + fatura paga no mês (sem investimento nem conta própria)');
+ok(m('2030-01').entradas === 5000 + 50 + 7, 'jan: renda + reembolso sugerido como entrada + crédito');
+ok(r.revisar.some(x => /CORRETORA/.test(x.contraparte) && x.sugestao === 'investimento'), 'corretora sugerida como investimento');
+ok(r.revisar.some(x => x.contraparte === 'CONTA PROPRIA BANCO Z' && x.sugestao === 'movimentacao'), 'saída grande para conta própria vai para revisão');
+ok(m('2030-02').saidas === 900 && m('2030-02').entradas === 5100, 'mês novo ganha entradas do extrato');
+ok(!m('2030-03'), 'extrato parcial não vira mês');
+ok(r.avisos.some(a => /não cobre um mês inteiro/.test(a)), 'aviso de extrato parcial');
+ok(r.json.faturas.some(f => f.mes === '2030-03' && f.valor === 700), 'fatura sem extrato usa total do PDF');
+ok(!r.json.faturas.some(f => f.mes === '2030-04'), 'fatura com total negativo não entra');
+ok(r.avisos.some(a => /soma dos lançamentos não bate/.test(a)), 'aviso de soma que não bate');
+ok(r.avisos.some(a => /Nota 9 .* já importada/.test(a)), 'nota repetida não mexe na carteira');
+const A = r.json.posicoes.find(p => p.ativo === 'AAAA3'); ok(A.qtd === 20 && A.pm === 20, 'pm recalculado (10×10 + 300) ÷ 20 = 20');
+ok(r.json.posicoes.find(p => p.ativo === 'BBBB11').classe === 'FIIs', 'ticker 11 novo vira FII');
+ok(r.avisos.some(a => /Venda de ZZZZ3/.test(a)), 'venda de ativo fora da carteira avisada');
+ok(r.json.importados.length === 1 && r.json.importados[0] === 'nota:10:2030-02-05', 'só a nota nova é registrada');
+// decisões e regras
+const idC = r.revisar.find(x => /CORRETORA/.test(x.contraparte)).id, idR = r.revisar.find(x => x.contraparte === 'FULANO').id;
+r = L.montar(docs, S, {fatura: 'pagamento', contrapartes: []}, {[idC]: {tipo: 'investimento', classe: 'Stocks', ativo: 'ETF'}, [idR]: {tipo: 'reembolso'}});
+ok(r.json.aportes.some(a => a.ativo === 'ETF' && a.classe === 'Stocks' && a.valor === 1000), 'decisão vira aporte');
+ok(r.json.meses.find(x => x.mes === '2030-01').saidas === 950 && r.json.meses.find(x => x.mes === '2030-01').entradas === 5007, 'reembolso abate das saídas e sai das entradas');
+r = L.montar(docs, S, {fatura: 'compras', contrapartes: [{padrao: 'corretora y', tipo: 'investimento', classe: 'Stocks'}]});
+ok(!r.revisar.some(x => /CORRETORA/.test(x.contraparte)), 'regra salva tira o item da revisão');
+ok(r.json.faturas.some(f => f.mes === '2029-12' && f.valor === 800), 'regra das compras: fatura paga em jan conta em dez');
+ok(r.avisos.some(a => /2030-02: sem a fatura/.test(a)) === false && r.json.meses.find(x => x.mes === '2030-01').saidas === 200 + 900, 'regra das compras: jan usa a fatura paga em fev');
+ok(!JSON.stringify(r.json).match(/CPF|Agência|Conta:/), 'JSON sem CPF, agência ou conta');
+// novidades de 28/11: mês das compras com histórico, devoluções, cripto, data da carteira, ticker renomeado
+const S2 = {meta: {posicoes_em: '2030-02-01'}, meses: [{mes: '2029-11', saidas: 3000, entradas: 5000}, {mes: '2029-12', saidas: 3500, entradas: 5000}, {mes: '2030-01', saidas: 1000, entradas: 5000}],
+  faturas: [{mes: '2029-11', valor: 400}, {mes: '2029-12', valor: 500, nota: 'presentes'}, {mes: '2030-01', valor: 800}], aportes: [{data: '2030-01-10', ativo: 'X', classe: 'Ações', valor: 4321}, {data: '2029-12-10', ativo: 'Y', classe: 'Ações', valor: 4321}],
+  posicoes: [{ativo: 'NOVO3', classe: 'Ações', qtd: 5, pm: 10, variacao: 0}, {ativo: 'Bitcoin', classe: 'Reserva de valor', valor: 1000}], classes: [], regras: {fatura: 'pagamento', contrapartes: [{padrao: 'PONTE CRIPTO', tipo: 'investimento', classe: 'Reserva de valor', ativo: 'Binance', cripto: true}]}};
+const docs2 = [
+  ext('2030-01-01', '2030-01-31', [mov('2030-01-02','in','Transferência recebida pelo Pix','CONTA PROPRIA BANCO X',5000,true), mov('2030-01-03','out','Transferência enviada pelo Pix','LOJA',200),
+    mov('2030-01-10','out','Pagamento de fatura','',800), mov('2030-01-15','out','Transferência enviada pelo Pix','AMIGA',600), mov('2030-01-20','in','Reembolso recebido pelo Pix','AMIGA',600),
+    mov('2030-01-21','out','Transferência enviada pelo Pix','PONTE CRIPTO',1000), mov('2030-01-22','out','Transferência enviada pelo Pix','PONTE CRIPTO',500)]),
+  ext('2030-02-01', '2030-02-28', [mov('2030-02-02','in','Transferência recebida pelo Pix','CONTA PROPRIA BANCO X',5000,true), mov('2030-02-10','out','Pagamento de fatura','',900)]),
+  {tipo: 'cripto', corretora: 'Binance', de: '2030-01-21', ate: '2030-02-28', conferido: true, conversoes: [
+    {quando: '2030-01-21 10:00:00', data: '2030-01-21', par: 'BTCBRL', vende: {qtd: 700, moeda: 'BRL'}, compra: {qtd: 0.002, moeda: 'BTC'}, ok: true},
+    {quando: '2030-02-05 10:00:00', data: '2030-02-05', par: 'ETHBRL', vende: {qtd: 300, moeda: 'BRL'}, compra: {qtd: 0.02, moeda: 'ETH'}, ok: true}]},
+  {tipo: 'nota', conferido: true, pregoes: [{data: '2030-01-05', numero: '1', negocios: [{cv:'C', ativo:'VELHO3', qtd:10, valor:100}], conferido: true},
+    {data: '2030-02-06', numero: '2', negocios: [{cv:'C', ativo:'VELHO3', qtd:5, valor:50}], conferido: true}]}];
+r = L.montar(docs2, S2, {fatura: 'compras', contrapartes: S2.regras.contrapartes, renomeados: {VELHO3: 'NOVO3'}});
+const g = k => r.json.meses.find(x => x.mes === k);
+ok(g('2030-01').saidas === 200 + 900, 'compras: jan = gastos + fatura paga em fev; devolução anulada; cripto fora');
+ok(g('2030-01').entradas === 5000, 'devolução não vira entrada');
+ok(g('2029-12').saidas === 3500 - 500 + 800 && g('2029-11').saidas === 3000 - 400 + 500, 'histórico sem PDF ajustado: saídas − fatura do mês + fatura seguinte');
+ok(r.json.faturas_substituir && r.json.faturas.find(x => x.mes === '2029-11').nota === 'presentes', 'faturas trocam de mês e levam a nota');
+ok(r.json.aportes.filter(a => a.ativo === 'Binance').length === 0, 'Pix para cripto nunca vira aporte (vem das conversões)');
+{ const rs = L.montar(docs2.filter(d => d.tipo !== 'cripto'), S2, {fatura: 'compras', contrapartes: S2.regras.contrapartes});
+  ok(rs.avisos.some(a => /Pix para cripto sem a conversão correspondente \(2030-01-21, 2030-01-22\)/.test(a)) && !rs.json.aportes.some(a => a.classe === 'Reserva de valor'), 'Pix de cripto sem conversão gera aviso e nenhum aporte'); }
+ok(r.json.aportes.some(a => a.ativo === 'Bitcoin' && a.valor === 700) && r.json.aportes.some(a => a.ativo === 'Ethereum' && a.valor === 300), 'conversões viram aportes por moeda');
+ok(!r.json.posicoes.some(p => p.ativo === 'Bitcoin'), 'compra de cripto antes da data da carteira não mexe na posição');
+ok(r.json.posicoes.find(p => p.ativo === 'Ethereum')?.valor === 300, 'compra depois da data da carteira entra na posição');
+ok(r.json.posicoes.find(p => p.ativo === 'NOVO3')?.qtd === 10 && !r.json.posicoes.some(p => p.ativo === 'VELHO3'), 'ticker renomeado soma no novo; nota antiga só vira aporte');
+ok(r.json.aportes_periodo.de === '2030-01-01' && r.json.aportes_periodo.ate === '2030-02-28', 'período dos aportes reais');
+const S3 = {...S2, importados: r.json.importados};
+const r2 = L.montar(docs2, S3, {fatura: 'compras', contrapartes: S2.regras.contrapartes, renomeados: {VELHO3: 'NOVO3'}});
+ok(r2.json.aportes.length === r.json.aportes.length && !(r2.json.posicoes || []).length, 'reimportar: mesmos aportes, carteira sem mudança');
+// cenário 3: corretora (estorno, venda, aplicação fora das notas) e cripto por conta própria
+{ const S4 = {meta: {posicoes_em: '2031-02-01'}, meses: [], faturas: [], importados: [], posicoes: [{ativo: 'CCCC3', classe: 'Ações', qtd: 10, pm: 10}],
+    aportes: [{data: '2031-01-10', ativo: 'Bitcoin', classe: 'Reserva de valor', valor: 500, origem: 'historico'}],
+    regras: {fatura: 'pagamento', contrapartes: [{padrao: 'CONTA PROPRIA BANCO X', tipo: 'entrada'}, {padrao: 'CONTA PROPRIA CRIPTOX', tipo: 'investimento', classe: 'Reserva de valor', ativo: 'Corretora', cripto: true}]}};
+  const d4 = [ext('2031-01-01', '2031-01-31', [
+      mov('2031-01-02', 'in', 'Transferência recebida pelo Pix', 'CONTA PROPRIA BANCO X', 5000, true),
+      mov('2031-01-07', 'out', 'Pagamento de fatura', undefined, 300),
+      mov('2031-01-05', 'out', 'Compra de Ações', undefined, 1000), mov('2031-01-06', 'in', 'Compra de Ações', undefined, 12),
+      mov('2031-01-07', 'in', 'Transferência de saldo NuInvest', undefined, 395), mov('2031-01-15', 'in', 'Transferência de saldo NuInvest', undefined, 3),
+      mov('2031-01-08', 'out', 'Aplicação em investimento', undefined, 800),
+      mov('2031-01-10', 'out', 'Transferência enviada pelo Pix', 'CONTA PROPRIA CRIPTOX', 500, true),
+      mov('2031-01-25', 'out', 'Transferência enviada pelo Pix', 'CONTA PROPRIA CRIPTOX', 600, true)]),
+    {tipo: 'nota', conferido: true, pregoes: [{data: '2031-01-05', numero: '77', conferido: true, liquido: -588, negocios: [
+      {cv: 'C', mercado: 'VISTA', ativo: 'CCCC3', qtd: 10, preco: 98.8, valor: 988, dc: 'D'}, {cv: 'V', mercado: 'VISTA', ativo: 'DDDD3', qtd: 4, preco: 100, valor: 400, dc: 'C'}]}]}];
+  let r4 = L.montar(d4, S4, S4.regras); const j4 = r4.json.meses.find(x => x.mes === '2031-01');
+  ok(j4.entradas === 5003, 'sobra da compra e dinheiro da venda não são entrada; provento é');
+  ok(r4.avisos.some(a => /Venda de 2031-01-05: 395/.test(a)), 'venda avisada com o valor que voltou');
+  ok(!r4.json.aportes.some(a => a.classe === 'Reserva de valor'), 'Pix para conta própria de cripto não vira aporte');
+  ok(r4.avisos.some(a => /\(2031-01-25\)/.test(a)) && !r4.avisos.some(a => /2031-01-10/.test(a)), 'Pix próprio de cripto sem compra registrada é avisado; com compra, não');
+  const ap = r4.revisar.find(x => x.tipoMov === 'Aplicação em investimento');
+  ok(ap && ap.sugestao === 'movimentacao' && !r4.json.aportes.some(a => a.valor === 800), 'aplicação fora das notas (Caixinha, RDB) vai para revisão como reserva, sem aporte');
+  r4 = L.montar(d4, S4, S4.regras, {[ap.id]: {tipo: 'investimento', classe: 'Renda fixa', ativo: 'CDB'}});
+  ok(r4.json.aportes.some(a => a.ativo === 'CDB' && a.classe === 'Renda fixa' && a.valor === 800), 'aplicação decidida vira aporte');
+  ok(r4.json.aportes.some(a => a.ativo === 'CCCC3' && a.valor === 988) && r4.json.meses.find(x => x.mes === '2031-01').saidas === 300, 'compra da nota vira aporte e nada disso é saída (só a fatura)'); }
+console.log(out.join('\n')); console.log(out.filter(x => x.startsWith('FAIL')).length + ' falhas de ' + out.length);

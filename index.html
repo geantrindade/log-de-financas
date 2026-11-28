@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; script-src 'self' 'unsafe-inline'; worker-src 'self'; style-src 'unsafe-inline'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="color-scheme" content="dark">
 <title>Log de finanças</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231B1E24'/%3E%3Crect x='6' y='16' width='5' height='10' rx='1' fill='%234FD1B5'/%3E%3Crect x='13.5' y='10' width='5' height='16' rx='1' fill='%238FA2FF'/%3E%3Crect x='21' y='6' width='5' height='20' rx='1' fill='%23C4A7FF'/%3E%3C/svg%3E">
@@ -164,6 +164,18 @@ details.more[open] > summary::before { content: '▾ '; }
 .range { display: flex; align-items: center; gap: .6rem; }
 .range input { padding: 0; }
 
+.pdf-box { border: 1px dashed var(--line); border-radius: 10px; padding: .7rem .8rem; margin-bottom: .8rem; }
+.pdf-box .field { margin-bottom: .4rem; }
+.rv { list-style: none; margin: .3rem 0 0; padding: 0; max-height: 38vh; overflow: auto; }
+.rv li { border-top: 1px solid var(--line); padding: .45rem 0; font-size: .85rem; }
+.rv .r1 { display: flex; gap: .6rem; align-items: baseline; }
+.rv .r1 .num { margin-left: auto; }
+.rv .r2 { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin-top: .3rem; }
+.rv select, .rv input[type=text] { font-size: .8rem; padding: .2rem .3rem; max-width: 11rem; }
+.rv label { font-size: .78rem; color: var(--text-2); display: flex; gap: .25rem; align-items: center; }
+.rv input[type=checkbox] { width: auto; margin: 0; }
+.rv label { white-space: nowrap; }
+
 @media (max-width: 900px) {
   .mini { grid-template-columns: minmax(0,1fr); }
   .numin { width: 6.2rem; }
@@ -195,7 +207,9 @@ details.more[open] > summary::before { content: '▾ '; }
   </nav>
   <span class="spacer"></span>
   <button type="button" class="save" id="save" title="Ver e desfazer alterações"><span class="dot"></span><span id="save-t">Salvo</span></button>
+  <span class="warn" id="local-tag" hidden title="Aberto em localhost: gravar exige confirmação">Teste local</span>
   <button type="button" class="btn" id="b-save" disabled>Salvar</button>
+  <button type="button" class="btn" id="b-save-local" hidden>Salvar mesmo assim</button>
   <button type="button" class="btn primary" id="b-new">+ Lançar mês</button>
   <button type="button" class="btn" id="b-import">Importar</button>
   <button type="button" class="btn" id="b-export" title="Baixar todos os dados em JSON">Exportar</button>
@@ -467,6 +481,13 @@ details.more[open] > summary::before { content: '▾ '; }
   <div class="dlg-foot"><button type="button" class="btn" id="hist-discard" style="margin-right:auto">Descartar tudo</button><button type="button" class="btn" data-close>Fechar</button><button type="button" class="btn primary" id="hist-save">Salvar</button></div>
 </dialog>
 
+<!-- Trava de teste local -->
+<dialog id="d-local">
+  <h2>Isto grava no repositório de verdade</h2>
+  <p class="muted" style="margin:.2rem 0 .8rem;font-size:.9rem">O site está aberto em localhost, mas a gravação vai para <b id="local-repo"></b> no GitHub. Se você está testando com dados que não devem ir para lá, cancele.</p>
+  <div class="dlg-foot"><button type="button" class="btn" data-close>Cancelar</button><button type="button" class="btn primary" id="local-ok">Gravar no repositório</button></div>
+</dialog>
+
 <!-- Sair com alterações -->
 <dialog id="d-sair">
   <h2>Salvar antes de bloquear?</h2>
@@ -512,10 +533,17 @@ details.more[open] > summary::before { content: '▾ '; }
 
 <!-- Importar -->
 <dialog id="d-import">
-  <h2>Importar dados (JSON)</h2>
-  <p class="muted" style="margin:.2rem 0 .8rem;font-size:.9rem">Escolha o arquivo ou cole o conteúdo. Nada muda antes de você confirmar a prévia, e nada vai para o repositório antes de você salvar. Apague o arquivo do computador depois.</p>
+  <h2>Importar dados</h2>
+  <p class="muted" style="margin:.2rem 0 .8rem;font-size:.9rem">Nada muda antes de você confirmar a prévia, e nada vai para o repositório antes de você salvar. Apague os arquivos do computador depois.</p>
+  <div class="pdf-box">
+    <div class="field"><label>PDFs do Nubank: fatura, extrato ou nota de negociação</label><input type="file" id="pdf-files" accept=".pdf,application/pdf" multiple></div>
+    <p class="muted" style="margin:0;font-size:.78rem">Lidos aqui no navegador. O PDF não é enviado a lugar nenhum.</p>
+    <div id="pdf-out" hidden></div>
+  </div>
+  <details class="more" id="imp-json"><summary>Importar um JSON</summary>
   <div class="field"><label>Arquivo .json</label><input type="file" id="imp-file" accept=".json,application/json"></div>
   <div class="field"><label>Ou cole o JSON</label><textarea id="imp-text" placeholder='{"versao": 1, "meses": [...]}'></textarea></div>
+  </details>
   <p class="err" id="imp-err"></p>
   <div id="imp-prev" class="preview" hidden></div>
   <div class="dlg-foot">
@@ -526,6 +554,7 @@ details.more[open] > summary::before { content: '▾ '; }
   </div>
 </dialog>
 
+<script src="leitor-pdf.js"></script>
 <script>
 /* CORE-START: cifra, mesmo esquema do log-de-ideias (também usada por tests/testes.html) */
 const ITERATIONS = 600000;
@@ -726,7 +755,8 @@ function updSave() {
   if (!d && !A.saving) saveErr = '';   // erro de gravação só importa enquanto há algo a salvar
   $('#save').classList.toggle('pending', d || !!saveErr);
   $('#save-t').textContent = A.saving ? 'Salvando…' : saveErr ? 'Erro ao salvar' : d ? `${n} ${n === 1 ? 'alteração' : 'alterações'} não ${n === 1 ? 'salva' : 'salvas'}` : 'Salvo';
-  $('#b-save').disabled = !d || A.saving;
+  $('#b-save').disabled = LOCAL || !d || A.saving;
+  $('#b-save-local').hidden = !LOCAL || !d; $('#b-save-local').disabled = A.saving;
   $('#hist-save').disabled = !d || A.saving;
 }
 // Grava financas.enc pela contents API, com o sha atual: se o arquivo mudou em outro lugar, o GitHub recusa e nada é sobrescrito.
@@ -764,14 +794,28 @@ document.addEventListener('click', e => {
   const c = e.target.closest('[data-close]'); if (c) c.closest('dialog').close();
 });
 $('#save').onclick = () => { drawHist(); $('#d-hist').showModal(); };
-$('#b-save').onclick = () => doSave();
-$('#hist-save').onclick = async () => { if (await doSave()) $('#d-hist').close(); };
+// Trava de teste local: em localhost, gravar no repositório exige confirmação explícita a cada vez.
+const LOCAL = (() => { const h = []; try { h.push(location.hostname, new URL(document.baseURI).hostname); } catch (_) {} return h.some(x => ['localhost', '127.0.0.1', '[::1]'].includes(x)); })();
+let localResolve = null;
+function confirmaLocal() {
+  if (!LOCAL) return Promise.resolve(true);
+  $('#local-repo').textContent = A.owner && A.repo ? `${A.owner}/${A.repo}` : 'o repositório informado';
+  $('#d-local').showModal();
+  return new Promise(r => { localResolve = r; });
+}
+$('#local-ok').onclick = () => { const r = localResolve; localResolve = null; $('#d-local').close(); if (r) r(true); };
+$('#d-local').addEventListener('close', () => { const r = localResolve; localResolve = null; if (r) r(false); });
+async function salvar() { if (A.saving || !isDirty()) return doSave(); if (!(await confirmaLocal())) return false; return doSave(); }
+if (LOCAL) $('#local-tag').hidden = false;
+$('#b-save').onclick = () => salvar();
+$('#b-save-local').onclick = () => salvar();
+$('#hist-save').onclick = async () => { if (await salvar()) $('#d-hist').close(); };
 $('#hist-discard').onclick = () => { if (hist.length) rollbackTo(0); drawHist(); $('#d-hist').close(); };
 // Ao sair com alterações: o navegador pergunta (aba/recarregar) e o botão Bloquear oferece salvar.
 addEventListener('beforeunload', e => { if (!leaving && isDirty()) { e.preventDefault(); e.returnValue = ''; } });
 async function bloquear() { leaving = true; await clearRemembered(); location.reload(); }
 $('#b-lock').onclick = () => { if (!isDirty()) { bloquear(); return; } $('#sair-err').textContent = ''; $('#sair-t').textContent = `Você tem ${hist.length} ${hist.length===1?'alteração':'alterações'} não salvas. Sem salvar, elas se perdem.`; $('#d-sair').showModal(); };
-$('#sair-yes').onclick = async () => { if (await doSave()) { $('#d-sair').close(); bloquear(); } else $('#sair-err').textContent = saveErr; };
+$('#sair-yes').onclick = async () => { if (await salvar()) { $('#d-sair').close(); bloquear(); } else $('#sair-err').textContent = saveErr; };
 $('#sair-no').onclick = () => { if (hist.length) rollbackTo(0); $('#d-sair').close(); bloquear(); };
 
 // ================= derivados por mês =================
@@ -1286,7 +1330,7 @@ $('#aporte-ok').onclick = () => {
   const f = $('#f-aporte'), v = parseBR(f.valor.value);
   const err = !f.data.value ? 'Informe a data.' : !f.ativo.value.trim() ? 'Informe o ativo.' : !f.classe.value.trim() ? 'Informe a classe.' : !(v > 0) ? 'Valor precisa ser maior que zero.' : '';
   if (err) { $('#aporte-err').textContent = err; return; }
-  $('#d-aporte').close(); change(`Aporte de ${BRL(v)} em ${f.ativo.value.trim()}`, () => S.aportes.push({data:f.data.value, ativo:f.ativo.value.trim(), classe:f.classe.value.trim(), valor:v}));
+  $('#d-aporte').close(); change(`Aporte de ${BRL(v)} em ${f.ativo.value.trim()}`, () => S.aportes.push({data:f.data.value, ativo:f.ativo.value.trim(), classe:f.classe.value.trim(), valor:v, origem:'manual'}));
 };
 
 // ================= importar / exportar =================
@@ -1323,12 +1367,20 @@ function planImport(j) {
   const add = (sec, txt) => (pv[sec] = pv[sec] || []).push(txt);
   if (!j || typeof j !== 'object' || Array.isArray(j)) return {errors:['O conteúdo precisa ser um objeto JSON.'], warnings: [], ops: [], preview: {}};
   if (j.versao !== 1) errors.push('Campo "versao" precisa ser 1.');
-  const known = ['versao','_comentario','meta','fases','meses','faturas','contas','aportes','posicoes','classes','proventos','cambio','patrimonio'];
+  const known = ['versao','_comentario','meta','fases','meses','faturas','contas','aportes','posicoes','classes','proventos','cambio','patrimonio','importados','regras','aportes_periodo','faturas_substituir'];
+  if (j.importados != null) { if (!Array.isArray(j.importados) || j.importados.some(x => typeof x !== 'string')) errors.push('"importados" precisa ser uma lista de textos.');
+    else { const novos = j.importados.filter(x => !(S.importados || []).includes(x)); if (novos.length) { add('Documentos', `${novos.length} ${novos.length===1?'nota registrada':'notas registradas'} como importadas`); ops.push(() => S.importados = [...(S.importados || []), ...novos]); } } }
+  if (j.regras != null) { const rg = j.regras;
+    if (typeof rg !== 'object' || !['pagamento','compras'].includes(rg.fatura) || !Array.isArray(rg.contrapartes) || rg.contrapartes.some(c => !c?.padrao || !c.tipo)) errors.push('"regras" precisa de fatura ("pagamento" ou "compras") e contrapartes com padrao e tipo.');
+    else if (JSON.stringify(rg) !== JSON.stringify(S.regras || null)) { add('Regras do leitor de PDF', `fatura no mês ${rg.fatura === 'compras' ? 'das compras' : 'do pagamento'}; ${rg.contrapartes.length} ${rg.contrapartes.length===1?'regra':'regras'} de classificação`); ops.push(() => S.regras = JSON.parse(JSON.stringify(rg)));
+      if (rg.fatura === 'pagamento' && (S.regras || {}).fatura === 'compras') warns.push('As regras voltam a contar a fatura no mês do pagamento. Os meses antigos já foram ajustados para o mês das compras; a próxima importação de PDFs ajustaria de novo. Só aplique se for de propósito.'); } }
   Object.keys(j).filter(k=>!known.includes(k)).forEach(k => warns.push(`Seção desconhecida ignorada: "${k}".`));
   const arr = (k) => { if (j[k] == null) return []; if (!Array.isArray(j[k])) { errors.push(`"${k}" precisa ser uma lista.`); return []; } return j[k]; };
   if (j.meta != null) {
     ['renda_liquida','aporte_mensal','nascimento'].forEach(k => { if (j.meta[k] == null) return; if (!isNum(j.meta[k])) errors.push(`meta.${k} precisa ser número.`);
       else if (j.meta[k] !== S.meta[k]) { add('Metas', k === 'nascimento' ? `${k}: ${S.meta[k] ?? '—'} → ${j.meta[k]}` : `${k}: ${BRL(S.meta[k])} → ${BRL(j.meta[k])}`); ops.push(() => S.meta[k] = j.meta[k]); } });
+    if (j.meta.posicoes_em != null) { if (!isDate(j.meta.posicoes_em)) errors.push('meta.posicoes_em precisa ser "AAAA-MM-DD".');
+      else if (j.meta.posicoes_em !== S.meta.posicoes_em) { add('Carteira', `posições conferidas até ${j.meta.posicoes_em.split('-').reverse().join('/')}`); ops.push(() => S.meta.posicoes_em = j.meta.posicoes_em); } }
   }
   if (j.fases != null) {
     if (typeof j.fases !== 'object' || Array.isArray(j.fases)) errors.push('"fases" precisa ser um objeto {nome: cor}.');
@@ -1359,12 +1411,15 @@ function planImport(j) {
       ops.push(() => { ['saidas','entradas','fase','eventos','partes'].forEach(k => { if (m[k] != null) old[k] = m[k]; }); if (m.marco !== undefined) old.marco = m.marco || undefined; });
     }
   });
+  if (j.faturas_substituir && Array.isArray(j.faturas)) { const novas = new Set(j.faturas.map(f => f?.mes));
+    const sai = S.faturas.filter(f => !novas.has(f.mes)); sai.forEach(f => add('Faturas', `${ym2s(f.mes)}: removida (a regra do mês mudou)`));
+    if (sai.length) ops.push(() => { S.faturas = S.faturas.filter(f => novas.has(f.mes)); }); }
   arr('faturas').forEach((f,i) => {
     if (!isYM(f?.mes) || !isNum(f.valor) || f.valor < 0) { errors.push(`faturas[${i}] precisa de mes "AAAA-MM" e valor ≥ 0.`); return; }
     const old = S.faturas.find(x=>x.mes===f.mes);
     if (old && old.valor === f.valor && (f.nota == null || f.nota === old.nota)) return;
     add('Faturas', old ? `${ym2s(f.mes)}: ${BRL(old.valor)} → ${BRL(f.valor)}${f.nota != null && f.nota !== old.nota ? ` (nota: ${f.nota})` : ''}` : `${ym2s(f.mes)}: nova, ${BRL(f.valor)}`);
-    ops.push(() => old ? Object.assign(old, {valor:f.valor, ...(f.nota!=null?{nota:f.nota}:{})}) : S.faturas.push({mes:f.mes, valor:f.valor, nota:f.nota}));
+    ops.push(() => { const o = S.faturas.find(x=>x.mes===f.mes); o ? Object.assign(o, {valor:f.valor, ...(f.nota!=null?{nota:f.nota}:{})}) : S.faturas.push({mes:f.mes, valor:f.valor, ...(f.nota!=null?{nota:f.nota}:{})}); S.faturas.sort((a,b)=>a.mes.localeCompare(b.mes)); });
   });
   arr('contas').forEach((c,i) => {
     if (!c?.categoria || !c.nome) { errors.push(`contas[${i}] precisa de categoria e nome.`); return; }
@@ -1376,11 +1431,20 @@ function planImport(j) {
     add('Contas fixas', old ? `${c.categoria} › ${c.nome}: ${BRL(old.valor)} → ${BRL(c.valor)}` : `nova: ${c.categoria} › ${c.nome}, ${BRL(c.valor)}`);
     ops.push(() => old ? Object.assign(old, {valor:c.valor, ...(c.obs!=null?{obs:c.obs}:{})}) : S.contas.push({categoria:c.categoria, nome:c.nome, valor:c.valor, obs:c.obs}));
   });
+  // aportes_periodo: só apaga aportes sem origem (log antigo) ou de origem "pdf"; os manuais e os de histórico ficam.
+  const per = j.aportes_periodo;
+  if (per != null) { if (!isDate(per.de) || !isDate(per.ate)) errors.push('aportes_periodo precisa de de e ate "AAAA-MM-DD".');
+    else { const novos = arr('aportes'), igual = (x, a) => x.data===a.data && x.ativo===a.ativo && x.valor===a.valor;
+      const sai = S.aportes.filter(x => x.data >= per.de && x.data <= per.ate && (!x.origem || x.origem === 'pdf') && !novos.some(a => igual(x, a)));
+      sai.forEach(x => add('Aportes', `${x.data.split('-').reverse().join('/')} ${x.ativo}: ${BRL(x.valor)} removido (sem comprovante nos PDFs)`));
+      if (sai.length) ops.push(() => { S.aportes = S.aportes.filter(x => !sai.includes(x)); }); } }
+  let jaAp = 0;
   arr('aportes').forEach((a,i) => {
     if (!isDate(a?.data) || !a.ativo || !a.classe || !isNum(a.valor)) { errors.push(`aportes[${i}] precisa de data "AAAA-MM-DD", ativo, classe e valor.`); return; }
-    if (S.aportes.some(x => x.data===a.data && x.ativo===a.ativo && x.valor===a.valor)) { warns.push(`aportes[${i}] já existe (${a.data}, ${a.ativo}), ignorado.`); return; }
-    add('Aportes', `${a.data.split('-').reverse().join('/')} ${a.ativo}: ${BRL(a.valor)}`); ops.push(() => S.aportes.push({data:a.data, ativo:a.ativo, classe:a.classe, valor:a.valor}));
+    if (S.aportes.some(x => x.data===a.data && x.ativo===a.ativo && x.valor===a.valor)) { jaAp++; return; }
+    add('Aportes', `${a.data.split('-').reverse().join('/')} ${a.ativo}: ${BRL(a.valor)}`); ops.push(() => S.aportes.push({data:a.data, ativo:a.ativo, classe:a.classe, valor:a.valor, ...(a.origem ? {origem:a.origem} : {})}));
   });
+  if (jaAp) warns.push(`${jaAp} ${jaAp===1?'aporte já estava registrado':'aportes já estavam registrados'}, ${jaAp===1?'ignorado':'ignorados'}.`);
   arr('posicoes').forEach((p,i) => {
     const okQ = isNum(p?.qtd) && isNum(p?.pm) && isNum(p?.variacao), okV = isNum(p?.valor);
     if (!p?.ativo || !p.classe || !(okQ || okV || p.qtd === 0)) { errors.push(`posicoes[${i}] precisa de ativo, classe e (valor) ou (qtd, pm, variacao).`); return; }
@@ -1434,14 +1498,19 @@ function planImport(j) {
 }
 let pending = null;
 const resetImport = () => { pending = null; $('#imp-apply').disabled = true; $('#imp-prev').hidden = true; $('#imp-err').textContent = ''; };
-function openImport() { $('#imp-file').value = ''; $('#imp-text').value = ''; resetImport(); $('#d-import').showModal(); }
+function openImport() { $('#imp-file').value = ''; $('#imp-text').value = ''; pdfDocs = []; pdfDec = {}; pdfLembrar = {}; pdfNao = []; pdfJson = []; $('#pdf-out').hidden = true; resetImport(); $('#d-import').showModal(); }
 $('#b-import').onclick = openImport;
 $('#b-import2').onclick = openImport;
-$('#imp-file').onchange = async e => { const f = e.target.files[0]; if (f) { $('#imp-text').value = await f.text(); check(); } };
+const avisoPdf = nome => `${nome ? esc(nome) + ' é' : 'Isto é'} um PDF, não um JSON. Escolha os PDFs no campo "PDFs do Nubank", acima.`;
+$('#imp-file').onchange = async e => { const f = e.target.files[0]; if (!f) return;
+  const cab = new TextDecoder().decode(new Uint8Array(await f.slice(0, 5).arrayBuffer()));
+  if (cab === '%PDF-') { e.target.value = ''; $('#imp-text').value = ''; resetImport(); $('#imp-err').innerHTML = avisoPdf(f.name); return; }   // só JSON entra aqui
+  $('#imp-text').value = await f.text(); check(); };
 $('#imp-text').oninput = resetImport;
 $('#imp-check').onclick = check;
 function check() {
   resetImport();
+  if ($('#imp-text').value.trimStart().startsWith('%PDF-')) { $('#imp-err').innerHTML = avisoPdf(); return; }
   let j; try { j = JSON.parse($('#imp-text').value); } catch (e) { $('#imp-err').textContent = 'JSON inválido: ' + e.message; return; }
   const r = planImport(j);
   if (r.errors.length) { $('#imp-err').innerHTML = 'Nada foi aplicado. Corrija:<br>' + r.errors.map(esc).join('<br>'); return; }
@@ -1450,6 +1519,86 @@ function check() {
     (r.warnings.length ? `<h4>Avisos</h4><ul>${r.warnings.map(w=>`<li class="warn">${esc(w)}</li>`).join('')}</ul>` : '');
   $('#imp-prev').hidden = false; pending = r.ops; $('#imp-apply').disabled = !r.ops.length;
 }
+// ================= leitor de PDFs =================
+// pdf.js fica em vendor/ (sem CDN): a página tem dados decifrados, e assim o leitor funciona offline.
+const PDFJS = './vendor/';
+let pdfjsLib = null, pdfDocs = [], pdfDec = {}, pdfLembrar = {};
+async function carregaPdfjs() { if (!pdfjsLib) { pdfjsLib = await import(PDFJS + 'pdf.min.mjs'); pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.mjs'; } return pdfjsLib; }
+const regrasAtuais = () => { const r = {...LeitorPDF.REGRAS_PADRAO, ...(S.regras || {}), contrapartes: [...((S.regras || {}).contrapartes || [])]};
+  if (!r.fatura_ok) r.fatura = 'compras'; return r; };   // padrão recomendado até o usuário confirmar a escolha
+const docKey = d => d.tipo === 'fatura' ? 'f:' + d.vencimento : d.tipo === 'extrato' ? 'e:' + d.de + ':' + d.ate : d.tipo === 'nota' ? 'n:' + d.pregoes.map(p => p.numero).join(',') : d.tipo === 'cripto' ? 'c:' + d.de + ':' + d.ate + ':' + d.conversoes.length : 'x';
+const curto = s => String(s || '').split(' ').slice(0, 3).join(' ').toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase());
+const TIPOS_OUT = [['gasto','Gasto'],['investimento','Investimento'],['patrimonio','Empréstimo ou bem (fora das saídas)'],['movimentacao','Entre contas minhas'],['ignorar','Ignorar']];
+const TIPOS_IN = [['entrada','Entrada'],['reembolso','Reembolso (abate das saídas)'],['movimentacao','Entre contas minhas'],['ignorar','Ignorar']];
+$('#pdf-files').onchange = async e => {
+  const files = [...e.target.files]; if (!files.length) return;
+  const box = $('#pdf-out'); box.hidden = false;
+  // só PDFs entram aqui: o resto é recusado antes de carregar o leitor (um JSON vai em "Importar um JSON")
+  const pdfs = [], jsons = [], outros = [];
+  for (const f of files) { const cab = new TextDecoder().decode(new Uint8Array(await f.slice(0, 5).arrayBuffer()));
+    if (cab === '%PDF-') pdfs.push(f); else if (/\.json$/i.test(f.name) || cab.trimStart().startsWith('{')) jsons.push(f.name); else outros.push(f.name); }
+  pdfJson = jsons;
+  if (jsons.length) $('#imp-json').open = true;
+  if (!pdfs.length) { e.target.value = ''; pdfNao = outros; drawPdf(); return; }
+  box.innerHTML = '<p class="muted">Carregando o leitor…</p>';
+  let lib; try { lib = await carregaPdfjs(); } catch (err) { box.innerHTML = `<p class="err">Não consegui carregar o leitor de PDF (${esc(err.message)}). Verifique a conexão e tente de novo.</p>`; return; }
+  const nao = outros;
+  for (const [i, f] of pdfs.entries()) { box.innerHTML = `<p class="muted">Lendo ${i+1} de ${pdfs.length}…</p>`;
+    try { const d = await LeitorPDF.ler(lib, new Uint8Array(await f.arrayBuffer())); if (!d.tipo) { nao.push(f.name); continue; }
+      const k = docKey(d); pdfDocs = pdfDocs.filter(x => docKey(x) !== k).concat(d); }
+    catch (err) { nao.push(f.name); } }
+  e.target.value = ''; pdfNao = nao; drawPdf();
+};
+let pdfNao = [], pdfJson = [];
+function drawPdf() {
+  const box = $('#pdf-out');
+  const avisoJson = pdfJson.length ? `<p class="warn" style="margin:.4rem 0">${pdfJson.map(esc).join(', ')} ${pdfJson.length === 1 ? 'é um arquivo JSON' : 'são arquivos JSON'}, não PDF. Importe em "Importar um JSON", logo abaixo.</p>` : '';
+  if (!pdfDocs.length) {   // nenhum PDF lido: sem prévia, para não gerar ajustes a partir do nada
+    box.innerHTML = avisoJson + (pdfNao.length ? `<p class="warn" style="margin:.4rem 0">Não reconhecidos: ${pdfNao.map(esc).join(', ')}</p>` : '') + '<p class="muted" style="margin:.3rem 0">Nenhum PDF lido.</p>';
+    pdfLast = null; return; }
+  const rg = regrasAtuais(); rg.fatura = $('#pdf-fatura')?.value || rg.fatura;
+  const fotoDef = new Date().toISOString().slice(0, 10);
+  const Sx = S.meta.posicoes_em ? S : {...S, meta: {...S.meta, posicoes_em: $('#pdf-foto')?.value || fotoDef}};
+  const r = LeitorPDF.montar(pdfDocs, Sx, rg, pdfDec); pdfLast = {r, rg, Sx};
+  const n = t => pdfDocs.filter(d => d.tipo === t).length, ok = pdfDocs.every(d => d.conferido !== false);
+  const partes = [['fatura','fatura','faturas'],['extrato','extrato','extratos'],['nota','arquivo de notas','arquivos de notas'],['cripto','histórico de cripto','históricos de cripto']].filter(([t]) => n(t)).map(([t,a,b]) => `${n(t)} ${n(t)===1?a:b}`);
+  const rev = r.revisar.slice().sort((a,b) => (a.data||'').localeCompare(b.data||''));
+  const cls = S.classes.map(c => `<option>${esc(c.nome)}</option>`).join('');
+  box.innerHTML = `<p style="margin:.5rem 0 .2rem">${partes.join(', ')} lidos. ${ok ? '<span class="pos">Somas conferidas com os totais do PDF.</span>' : '<span class="warn">Algum total não bateu, veja os avisos.</span>'}</p>
+    ${avisoJson}${pdfNao.length ? `<p class="warn" style="margin:.2rem 0">Não reconhecidos: ${pdfNao.map(esc).join(', ')}</p>` : ''}
+    ${S.meta.posicoes_em ? '' : `<div class="field" style="margin:.4rem 0"><label>Sua carteira está atualizada até</label><input type="date" id="pdf-foto" value="${esc(Sx.meta.posicoes_em)}"><p class="muted" style="margin:.2rem 0 0;font-size:.78rem">Compras até essa data entram só como aporte, sem somar de novo na carteira.</p></div>`}
+    <div class="field" style="margin:.4rem 0"><label>Fatura conta nas saídas do</label><select id="pdf-fatura"><option value="pagamento"${rg.fatura==='pagamento'?' selected':''}>mês do pagamento</option><option value="compras"${rg.fatura==='compras'?' selected':''}>mês das compras</option></select></div>
+    ${rev.length ? `<details class="more" open><summary>A revisar (${rev.length})</summary><ul class="rv">${rev.map(x => {
+      const opts = (x.sentido === 'in' ? TIPOS_IN : TIPOS_OUT), cur = pdfDec[x.id]?.tipo || x.sugestao;
+      return `<li data-id="${esc(x.id)}"><div class="r1"><span>${esc(x.data.split('-').reverse().slice(0,2).join('/'))}</span><span class="muted">${esc(curto(x.contraparte) || x.tipoMov)}</span><span class="num">${x.sentido==='in'?'+':''}${BRL(x.valor)}</span></div>
+        <div class="r2"><span class="muted" style="font-size:.78rem">${esc(x.motivo)}</span><select data-k="tipo">${opts.map(([v,l]) => `<option value="${v}"${v===cur?' selected':''}>${l}</option>`).join('')}</select>
+        ${cur === 'investimento' ? `<select data-k="classe"><option value="">classe…</option>${cls.replace(`>${esc(pdfDec[x.id]?.classe||'')}<`, ` selected>${esc(pdfDec[x.id]?.classe||'')}<`)}</select><input type="text" data-k="ativo" placeholder="ativo" value="${esc(pdfDec[x.id]?.ativo || '')}">` : ''}
+        ${x.contraparte ? `<label><input type="checkbox" data-k="lembrar"${pdfLembrar[x.id]?' checked':''}> sempre assim</label>` : ''}</div></li>`; }).join('')}</ul></details>` : '<p class="muted" style="margin:.3rem 0">Nada a revisar.</p>'}
+    ${r.avisos.length ? `<details class="more"><summary>Avisos (${r.avisos.length})</summary><ul style="margin:.2rem 0;padding-left:1.1rem;font-size:.82rem">${r.avisos.map(a => `<li>${esc(a)}</li>`).join('')}</ul></details>` : ''}
+    <div style="display:flex;justify-content:flex-end;margin-top:.5rem"><button type="button" class="btn" id="pdf-gerar">Ver prévia da importação</button></div>`;
+}
+let pdfLast = null;
+$('#pdf-out').addEventListener('change', e => {
+  if (e.target.id === 'pdf-fatura' || e.target.id === 'pdf-foto') { drawPdf(); return; }
+  const li = e.target.closest('li[data-id]'); if (!li) return; const id = li.dataset.id, k = e.target.dataset.k;
+  if (k === 'lembrar') { pdfLembrar[id] = e.target.checked; return; }
+  pdfDec[id] = {...(pdfDec[id] || {tipo: pdfLast.r.revisar.find(x => x.id === id)?.sugestao}), [k]: e.target.value || undefined};
+  if (k === 'tipo') drawPdf();
+});
+$('#pdf-out').addEventListener('click', e => {
+  if (e.target.id !== 'pdf-gerar' || !pdfLast) return;
+  const rg = regrasAtuais(); rg.fatura = $('#pdf-fatura').value; rg.fatura_ok = true;
+  for (const x of pdfLast.r.revisar) { if (!pdfLembrar[x.id] || !x.contraparte) continue; const d = pdfDec[x.id] || {tipo: x.sugestao};
+    rg.contrapartes = rg.contrapartes.filter(c => !x.contraparte.includes(LeitorPDF._norm(c.padrao))).concat({padrao: x.contraparte, tipo: d.tipo, ...(d.classe ? {classe: d.classe} : {}), ...(d.ativo ? {ativo: d.ativo} : {})}); }
+  const Sx = pdfLast.Sx, r = LeitorPDF.montar(pdfDocs, Sx, rg, pdfDec); const j = r.json;
+  if (!S.meta.posicoes_em) j.meta = {posicoes_em: Sx.meta.posicoes_em};
+  const falta = r.revisar.filter(x => (pdfDec[x.id]?.tipo || x.sugestao) === 'investimento' && !(pdfDec[x.id]?.classe));
+  if (falta.length) { $('#imp-err').textContent = `Escolha a classe de ${falta.length} ${falta.length===1?'investimento':'investimentos'} na lista "A revisar".`; return; }
+  if (JSON.stringify(rg) !== JSON.stringify(S.regras || LeitorPDF.REGRAS_PADRAO)) j.regras = rg;
+  $('#imp-text').value = JSON.stringify(j, null, 2); check();
+  $('#imp-prev').scrollIntoView({block: 'nearest'});
+});
+
 $('#imp-apply').onclick = () => { if (!pending) return; const ops = pending, n = ops.length; $('#d-import').close(); $('#imp-text').value = ''; change(`Importação: ${n} ${n===1?'alteração':'alterações'}`, () => ops.forEach(f => f())); };
 
 // ================= navegação e render =================
@@ -1571,8 +1720,9 @@ $('#s-ok').onclick = async () => {
   if (!token || !owner || !repo) { err.textContent = 'Preencha token, dono e repositório.'; return; }
   if (p1.length < MIN_PASSWORD) { err.textContent = `A senha precisa de pelo menos ${MIN_PASSWORD} caracteres. Use uma frase de 5 palavras ou mais.`; return; }
   if (p1 !== p2) { err.textContent = 'As senhas não conferem.'; return; }
-  const btn = $('#s-ok'); btn.disabled = true; btn.textContent = 'Configurando…';
   A.owner = owner; A.repo = repo;
+  if (!(await confirmaLocal())) return;
+  const btn = $('#s-ok'); btn.disabled = true; btn.textContent = 'Configurando…';
   try {
     try { await checkRepoAccess(token); } catch (e) { err.textContent = describeError(e); return; }
     if (await getFile(token, VAULT_FILE)) { err.textContent = 'Este repositório já está configurado. O GitHub Pages pode levar alguns minutos para publicar; aguarde e recarregue a página.'; return; }
@@ -1608,6 +1758,7 @@ $('#set-pass').onclick = () => { $('#d-settings').close(); $('#p-err').textConte
 $('#t-ok').onclick = async () => {
   const token = $('#t-token').value.trim(), err = $('#t-err');
   if (!token) return;
+  if (!(await confirmaLocal())) return;
   const btn = $('#t-ok'); btn.disabled = true; err.textContent = '';
   try {
     await checkRepoAccess(token);
@@ -1624,6 +1775,7 @@ $('#p-ok').onclick = async () => {
   if (p1.length < MIN_PASSWORD) { err.textContent = `A senha precisa de pelo menos ${MIN_PASSWORD} caracteres.`; return; }
   if (p1 !== p2) { err.textContent = 'As senhas não conferem.'; return; }
   if (A.saving || isDirty()) { err.textContent = 'Salve ou descarte as alterações antes de trocar a senha.'; return; }
+  if (!(await confirmaLocal())) return;
   const btn = $('#p-ok'); btn.disabled = true; btn.textContent = 'Trocando…'; err.textContent = '';
   const oldChave = A.chave;
   try {

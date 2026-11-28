@@ -5,3 +5,6 @@ Thumbs.db
 # dados em texto aberto nunca entram aqui
 *.json
 __pycache__/
+# PDFs de extratos e as regras pessoais nunca entram aqui
+*.pdf
+regras-iniciais.json

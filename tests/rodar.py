@@ -1,4 +1,4 @@
-"""Roda tests/testes.html num Chrome ou Edge sem janela e mostra o resultado.
+"""Roda tests/mock.html e tests/testes.html num Chrome ou Edge sem janela e mostra o resultado.
 
 Uso:  python tests/rodar.py
 Só usa a biblioteca padrão do Python. O navegador é procurado nos caminhos comuns;
@@ -53,27 +53,33 @@ def main():
         return 2
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    url = f'http://127.0.0.1:{srv.server_address[1]}/tests/testes.html'
-    perfil = tempfile.mkdtemp(prefix='testes-financas-')
-    proc = subprocess.Popen([nav, '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-                             '--disable-extensions', f'--user-data-dir={perfil}', '--window-size=1400,1000', url],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        if not pronto.wait(timeout=600):
-            print('Tempo esgotado: a página de testes não respondeu.')
-            return 1
-    finally:
-        if os.name == 'nt':
-            subprocess.run(['taskkill', '/T', '/F', '/PID', str(proc.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        else:
-            proc.kill()
-        srv.shutdown()
-        shutil.rmtree(perfil, ignore_errors=True)
     sys.stdout.reconfigure(encoding='utf-8')
-    print('\n'.join(resultado.get('lines', [])))
-    print(f"\n{resultado.get('passed', 0)} ok, {resultado.get('failed', 0)} falhas")
-    return 0 if resultado.get('failed', 1) == 0 else 1
-
+    total_ok = total_falhas = 0
+    for pagina in ['mock.html', 'testes.html']:
+        resultado.clear()
+        pronto.clear()
+        url = f'http://127.0.0.1:{srv.server_address[1]}/tests/{pagina}'
+        perfil = tempfile.mkdtemp(prefix='testes-financas-')
+        proc = subprocess.Popen([nav, '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+                                 '--disable-extensions', f'--user-data-dir={perfil}', '--window-size=1400,1000', url],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            if not pronto.wait(timeout=600):
+                resultado.update({'lines': [f'FAIL  {pagina}: tempo esgotado, a página não respondeu'], 'passed': 0, 'failed': 1})
+        finally:
+            if os.name == 'nt':
+                subprocess.run(['taskkill', '/T', '/F', '/PID', str(proc.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            else:
+                proc.kill()
+            shutil.rmtree(perfil, ignore_errors=True)
+        print(f'== {pagina}')
+        print('\n'.join(resultado.get('lines', [])))
+        print(f"{resultado.get('passed', 0)} ok, {resultado.get('failed', 0)} falhas\n")
+        total_ok += resultado.get('passed', 0)
+        total_falhas += resultado.get('failed', 1)
+    srv.shutdown()
+    print(f'Total: {total_ok} ok, {total_falhas} falhas')
+    return 0 if total_falhas == 0 else 1
 
 if __name__ == '__main__':
     sys.exit(main())

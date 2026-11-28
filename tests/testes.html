@@ -72,7 +72,7 @@ async function abrir(width = 1280) {
   frame = document.createElement('iframe');
   frame.style.width = width + 'px';
   document.getElementById('host').append(frame);
-  await new Promise(r => { frame.onload = r; frame.srcdoc = appHtml.replace('<head>', '<head>' + stub); });
+  await new Promise(r => { frame.onload = r; frame.srcdoc = appHtml.replace('<head>', '<head>' + stub).replace('src="leitor-pdf.js"', 'src="../leitor-pdf.js"'); });
   await until(() => q('#v-loading').hidden, 'sair do carregando');
 }
 const visible = s => { const el = q(s); return !!el && el.getClientRects().length > 0; };
@@ -88,6 +88,20 @@ function semLixo(onde) {
 const hasPending = () => q('#save').classList.contains('pending');
 const histN = () => { const m = txt('#save-t').match(/^(\d+)/); return m ? +m[1] : 0; };
 async function tab(v) { click(`#tabs [data-v="${v}"]`); await sleep(30); ok(visible('#v-' + v), 'aba ' + v + ' visível'); }
+async function gravar(sel) { click(sel); await until(() => q('#d-local').open, 'confirmação da trava local'); click('#local-ok'); }
+// PDF mínimo, gerado aqui, com uma linha de texto ASCII
+function pdfMinimo(texto) {
+  const stream = `BT /F1 12 Tf 20 150 Td (${texto}) Tj ET`;
+  const objs = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
+  let out = '%PDF-1.4\n'; const offs = [];
+  objs.forEach((o, i) => { offs.push(out.length); out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('');
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  return new TextEncoder().encode(out);
+}
 function importar(obj) {
   click('#b-import');
   fill('#imp-text', typeof obj === 'string' ? obj : JSON.stringify(obj));
@@ -190,12 +204,12 @@ const SENHA = 'cavalo bateria grampo correto azul', SENHA2 = 'outra frase bem co
     ok(/não conferem/.test(txt('#s-err')), txt('#s-err'));
   });
   await test('configuração recusa token inválido sem gravar nada', async () => {
-    fill('#s-token', 'tok-ruim'); fill('#s-pass2', SENHA); click('#s-ok');
+    fill('#s-token', 'tok-ruim'); fill('#s-pass2', SENHA); await gravar('#s-ok');
     await until(() => /Token inválido/.test(txt('#s-err')), 'erro de token');
     eq(Object.keys(repo.files).length, 0);
   });
   await test('configuração grava financas.enc e cofre.enc cifrados e mostra a tela vazia', async () => {
-    fill('#s-token', 'tok-bom'); click('#s-ok');
+    fill('#s-token', 'tok-bom'); await gravar('#s-ok');
     await until(() => visible('#v-vazio'), 'tela vazia');
     ok(repo.files['financas.enc'] && repo.files['cofre.enc'], 'arquivos criados');
     ok(!repo.files['cofre.enc'].text.includes('tok-bom'), 'token em texto aberto');
@@ -233,6 +247,87 @@ const SENHA = 'cavalo bateria grampo correto azul', SENHA2 = 'outra frase bem co
     click('#b-import'); click('#imp-model');
     ok(!q('#imp-prev').hidden && !txt('#imp-err'), txt('#imp-err'));
     q('#d-import').close();
+  });
+
+  // --- leitor de PDFs e seções novas do Importar ---
+  await test('leitor de PDF carregado; diálogo tem os PDFs e o JSON recolhido', () => {
+    ok(W().LeitorPDF && typeof W().LeitorPDF.montar === 'function', 'LeitorPDF no app');
+    click('#b-import');
+    ok(q('#pdf-files') && q('#pdf-files').multiple, 'campo de PDFs');
+    ok(q('#imp-json').tagName === 'DETAILS' && q('#imp-json #imp-text'), 'JSON dentro de details');
+    ok(q('#pdf-out').hidden, 'leitor zerado ao abrir');
+    q('#d-import').close();
+  });
+  await test('pdf.js de vendor/ lê um PDF gerado aqui; documento desconhecido não é reconhecido', async () => {
+    const lib = await import('../vendor/pdf.min.mjs'); lib.GlobalWorkerOptions.workerSrc = '../vendor/pdf.worker.min.mjs';
+    const linhas = await W().LeitorPDF.pdfLines(lib, pdfMinimo('Documento de teste qualquer'));
+    ok(linhas.some(l => l.cells.some(c => c.s === 'Documento de teste qualquer')), JSON.stringify(linhas));
+    eq((await W().LeitorPDF.ler(lib, pdfMinimo('Outro texto sem formato'))).tipo, null);
+  });
+  await test('aportes_periodo troca os do log antigo; manuais e de histórico ficam; reimportar não muda', () => {
+    const n0 = histN(), [a5, a6, a7] = [MOCK.aportes[5].data, MOCK.aportes[6].data, MOCK.aportes[7].data];
+    importar({ versao: 1, aportes: [{ data: a6, ativo: 'Manual teste', classe: 'Ações', valor: 111, origem: 'manual' }, { data: a6, ativo: 'Hist teste', classe: 'Reserva de valor', valor: 222, origem: 'historico' }] });
+    click('#imp-apply');
+    const pdf = { versao: 1, aportes_periodo: { de: a5, ate: a7 }, aportes: [{ data: a6, ativo: 'PDF teste', classe: 'Ações', valor: 333, origem: 'pdf' }],
+      importados: ['nota:1:' + a6], regras: { fatura: 'compras', contrapartes: [{ padrao: 'LOJA TESTE', tipo: 'gasto' }] }, meta: { posicoes_em: a7 } };
+    importar(pdf);
+    const p = txt('#imp-prev');
+    eq((p.match(/removido \(sem comprovante/g) || []).length, 3, 'removidos');
+    ok(/Documentos/.test(p) && /Regras do leitor/.test(p) && /posições conferidas/.test(p), p.slice(0, 300));
+    click('#imp-apply');
+    click('#b-export'); const o = JSON.parse(q('#exp-text').value); q('#d-export').close();
+    const noPer = o.aportes.filter(a => a.data >= a5 && a.data <= a7).map(a => a.ativo + ':' + (a.origem || '-')).sort().join(',');
+    eq(noPer, 'Hist teste:historico,Manual teste:manual,PDF teste:pdf');
+    eq(o.importados.join(), 'nota:1:' + a6); eq(o.regras.fatura, 'compras'); eq(o.meta.posicoes_em, a7);
+    importar(pdf);
+    ok(/Nada muda/.test(txt('#imp-prev')) && /já estava registrado/.test(txt('#imp-prev')), txt('#imp-prev'));
+    q('#d-import').close();
+    click('#save'); q(`#hist-list [data-back="${n0}"]`).click(); q('#d-hist').close();
+    eq(histN(), n0, 'voltou');
+  });
+  await test('faturas_substituir remove as faturas que saíram e mantém a lista ordenada', () => {
+    const n0 = histN();
+    importar({ versao: 1, faturas_substituir: true, faturas: MOCK.faturas.slice(1).reverse() });
+    eq((txt('#imp-prev').match(/removida \(a regra do mês mudou\)/g) || []).length, 1);
+    click('#imp-apply');
+    click('#b-export'); const o = JSON.parse(q('#exp-text').value); q('#d-export').close();
+    eq(o.faturas.length, 29); eq(o.faturas.map(f => f.mes).join(), MOCK.faturas.slice(1).map(f => f.mes).join(), 'ordem');
+    click('#save'); q(`#hist-list [data-back="${n0}"]`).click(); q('#d-hist').close();
+  });
+  await test('JSON no campo de PDFs é recusado, sem prévia, e aponta "Importar um JSON"', async () => {
+    click('#b-import');
+    const dt = new (W().DataTransfer)(); dt.items.add(new (W().File)(['{"versao": 1}'], 'regras.json', { type: 'application/json' }));
+    const inp = q('#pdf-files'); inp.files = dt.files; inp.dispatchEvent(new (W().Event)('change'));
+    await until(() => /é um arquivo JSON/.test(txt('#pdf-out')), 'aviso de JSON');
+    ok(!q('#pdf-gerar'), 'botão de prévia não deveria aparecer'); ok(q('#imp-json').open, 'seção de JSON aberta');
+    ok(/Nenhum PDF lido/.test(txt('#pdf-out')));
+    q('#d-import').close();
+  });
+  await test('PDF no campo de JSON é recusado e aponta o campo de PDFs', async () => {
+    click('#b-import');
+    const dt = new (W().DataTransfer)(); dt.items.add(new (W().File)([pdfMinimo('qualquer')], 'fatura.pdf', { type: 'application/pdf' }));
+    const inp = q('#imp-file'); inp.files = dt.files; inp.dispatchEvent(new (W().Event)('change'));
+    await until(() => /fatura\.pdf é um PDF, não um JSON/.test(txt('#imp-err')), 'aviso de PDF');
+    eq(q('#imp-text').value, ''); ok(q('#imp-apply').disabled);
+    fill('#imp-text', '%PDF-1.7 lixo'); click('#imp-check');
+    ok(/Isto é um PDF, não um JSON/.test(txt('#imp-err')), txt('#imp-err'));
+    q('#d-import').close();
+  });
+  await test('voltar as regras para "mês do pagamento" depois de "mês das compras" gera aviso', () => {
+    const n0 = histN();
+    importar({ versao: 1, regras: { fatura: 'compras', contrapartes: [] } }); click('#imp-apply');
+    importar({ versao: 1, regras: { fatura: 'pagamento', contrapartes: [] } });
+    ok(/voltam a contar a fatura no mês do pagamento/.test(txt('#imp-prev')), txt('#imp-prev'));
+    q('#d-import').close();
+    click('#save'); q(`#hist-list [data-back="${n0}"]`).click(); q('#d-hist').close();
+    eq(histN(), n0);
+  });
+  await test('aporte digitado à mão ganha origem "manual"', async () => {
+    const n0 = histN(); await tab('invest');
+    click('#b-aporte'); const f = q('#f-aporte'); f.ativo.value = 'TSTE3'; f.classe.value = 'Ações'; f.valor.value = '10'; click('#aporte-ok');
+    click('#b-export'); const o = JSON.parse(q('#exp-text').value); q('#d-export').close();
+    ok(o.aportes.some(a => a.ativo === 'TSTE3' && a.valor === 10 && a.origem === 'manual'));
+    click('#toast-undo'); eq(histN(), n0);
   });
 
   // --- abas ---
@@ -384,10 +479,20 @@ const SENHA = 'cavalo bateria grampo correto azul', SENHA2 = 'outra frase bem co
     eq(histN(), n - 1); q('#d-hist').close();
   });
 
+  // --- trava de teste local ---
+  await test('trava local: Salvar desabilitado e cancelar a confirmação não grava', async () => {
+    ok(visible('#local-tag'), 'aviso de teste local'); ok(q('#b-save').disabled, 'Salvar desabilitado'); ok(visible('#b-save-local'), 'Salvar mesmo assim');
+    const sha = repo.files['financas.enc'].sha;
+    click('#b-save-local'); await until(() => q('#d-local').open, 'diálogo da trava');
+    ok(/repositório de verdade/.test(txt('#d-local h2'))); eq(txt('#local-repo'), 'dono/financas');
+    q('#d-local [data-close]').click(); await sleep(80);
+    eq(repo.files['financas.enc'].sha, sha, 'gravou mesmo cancelando'); ok(hasPending(), 'continua pendente');
+  });
+
   // --- salvar ---
   await test('Salvar grava financas.enc cifrado, com o sha atual e sem dados na mensagem', async () => {
     const sha0 = repo.files['financas.enc'].sha;
-    click('#b-save');
+    await gravar('#b-save-local');
     await until(() => txt('#save-t') === 'Salvo', 'salvo');
     const f = repo.files['financas.enc'];
     ok(f.sha !== sha0, 'sha mudou');
@@ -401,7 +506,7 @@ const SENHA = 'cavalo bateria grampo correto azul', SENHA2 = 'outra frase bem co
     const outro = repo.files['financas.enc'];
     repo.files['financas.enc'] = { text: outro.text, sha: 'sha-externo' };
     await tab('contas'); qa('#tcontas [data-del]')[0].click();
-    click('#b-save');
+    await gravar('#b-save-local');
     await until(() => txt('#save-t') === 'Erro ao salvar', 'erro');
     eq(repo.files['financas.enc'].sha, 'sha-externo');
     click('#save'); ok(/outro dispositivo/.test(txt('#hist-err')), txt('#hist-err'));
@@ -456,17 +561,17 @@ const SENHA = 'cavalo bateria grampo correto azul', SENHA2 = 'outra frase bem co
     await abrir(); fill('#l-pass', SENHA); click('#l-ok');
     await until(() => visible('#v-geral'), 'visão geral');
     ok(visible('#banner'), 'aviso de token');
-    await tab('contas'); qa('#tcontas [data-del]')[0].click(); click('#b-save');
+    await tab('contas'); qa('#tcontas [data-del]')[0].click(); await gravar('#b-save-local');
     await until(() => txt('#save-t') === 'Erro ao salvar', 'erro ao salvar');
-    click('#banner-btn'); fill('#t-token', 'tok-novo'); click('#t-ok');
+    click('#banner-btn'); fill('#t-token', 'tok-novo'); await gravar('#t-ok');
     await until(() => !q('#d-token').open, 'diálogo fecha');
     const v = JSON.parse((await W().decryptWithPassword(SENHA, repo.files['cofre.enc'].text)).plaintext); eq(v.token, 'tok-novo');
-    click('#b-save'); await until(() => txt('#save-t') === 'Salvo', 'salvo');
+    await gravar('#b-save-local'); await until(() => txt('#save-t') === 'Salvo', 'salvo');
     ok(!visible('#banner')); semErros();
   });
   await test('trocar senha: a antiga deixa de abrir, a nova abre', async () => {
     click('#b-settings'); click('#set-pass');
-    fill('#p-pass', SENHA2); fill('#p-pass2', SENHA2); click('#p-ok');
+    fill('#p-pass', SENHA2); fill('#p-pass2', SENHA2); await gravar('#p-ok');
     await until(() => !q('#d-pass').open, 'diálogo fecha');
     await abrir(); fill('#l-pass', SENHA); click('#l-ok');
     await until(() => txt('#l-err') === 'Senha incorreta', 'senha antiga recusada');
@@ -492,9 +597,20 @@ const SENHA = 'cavalo bateria grampo correto azul', SENHA2 = 'outra frase bem co
     const cofre = repo.files['cofre.enc']; delete repo.files['cofre.enc'];
     await abrir(); ok(visible('#v-setup'));
     repo.files['cofre.enc'] = cofre;
-    fill('#s-token', 'tok-novo'); fill('#s-owner', 'dono'); fill('#s-repo', 'financas'); fill('#s-pass', SENHA); fill('#s-pass2', SENHA); click('#s-ok');
+    fill('#s-token', 'tok-novo'); fill('#s-owner', 'dono'); fill('#s-repo', 'financas'); fill('#s-pass', SENHA); fill('#s-pass2', SENHA); await gravar('#s-ok');
     await until(() => /já está configurado/.test(txt('#s-err')), 'recusa');
     eq(repo.files['cofre.enc'], cofre);
+  });
+
+  await test('app servido carrega o pdf.js de ./vendor/ sob a própria CSP, sem CDN', async () => {
+    ok(!/jsdelivr|unpkg|cdnjs/.test(appHtml), 'referência a CDN no index.html');
+    if (frame) frame.remove();
+    frame = document.createElement('iframe'); frame.style.width = '1280px'; document.getElementById('host').append(frame);
+    await new Promise(r => { frame.onload = r; frame.src = '../index.html'; });
+    await until(() => visible('#v-setup') || visible('#v-login'), 'tela de configuração ou de senha');
+    const lib = await W().carregaPdfjs();
+    const d = await W().LeitorPDF.pdfLines(lib, pdfMinimo('Leitor servido ok'));
+    ok(d.some(l => l.cells.some(c => c.s === 'Leitor servido ok')));
   });
 
   const res = { passed, failed, lines };
