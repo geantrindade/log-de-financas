@@ -183,7 +183,8 @@
   const RENOMEADOS = {};
   const ymAdd = (s, k) => { const [y, m] = s.split('-').map(Number); const d = new Date(y, m - 1 + k, 1); return ym(d.getFullYear(), d.getMonth() + 1); };
   const mesInteiro = e => e.de.endsWith('-01') && ymAdd(e.de.slice(0, 7), 1) === ymAdd(e.ate.slice(0, 7), 1) && new Date(+e.ate.slice(0, 4), +e.ate.slice(5, 7), 0).getDate() === +e.ate.slice(8);
-  const regraDe = (regras, cp) => (regras.contrapartes || []).filter(r => cp && cp.includes(norm(r.padrao))).sort((a, b) => norm(b.padrao).length - norm(a.padrao).length)[0]; // a mais específica vence
+  const TIPOS_DO = {in: ['entrada', 'reembolso', 'movimentacao', 'ignorar'], out: ['gasto', 'investimento', 'patrimonio', 'movimentacao', 'ignorar']};
+  const regraDe = (regras, cp, sentido) => (regras.contrapartes || []).filter(r => cp && cp.includes(norm(r.padrao)) && (!r.sentido || r.sentido === sentido) && (!sentido || TIPOS_DO[sentido].includes(r.tipo))).sort((a, b) => norm(b.padrao).length - norm(a.padrao).length)[0]; // a mais específica vence
 
   // decisoes: {[id]: {tipo, classe?, ativo?, valor?}} escolhidas pelo usuário na revisão
   function montar(docs, S, regras = REGRAS_PADRAO, decisoes = {}) {
@@ -191,7 +192,12 @@
     const out = {versao: 1, meses: [], faturas: [], aportes: [], posicoes: [], importados: []};
     const revisar = [], resumo = [], avisos = [];
     const ja = new Set(S.importados || []);
-    const extratos = docs.filter(d => d.tipo === 'extrato'), faturas = docs.filter(d => d.tipo === 'fatura'), notas = docs.filter(d => d.tipo === 'nota'), criptos = docs.filter(d => d.tipo === 'cripto');
+    const extratos = [];
+    for (const e of docs.filter(d => d.tipo === 'extrato').sort((a, b) => a.de.localeCompare(b.de))) {
+      const o = extratos.find(x => e.de <= x.ate && x.de <= e.ate);
+      if (o) { avisos.push(`Extrato de ${e.de} a ${e.ate} se sobrepõe ao de ${o.de} a ${o.ate}; ignorei o segundo para não contar duas vezes.`); continue; }
+      extratos.push(e); }
+    const faturas = docs.filter(d => d.tipo === 'fatura'), notas = docs.filter(d => d.tipo === 'nota'), criptos = docs.filter(d => d.tipo === 'cripto');
     // Pix para corretora de cripto não vira aporte quando o histórico de conversões cobre a data (o aporte sai das conversões)
     // a compra de cripto já registrada (histórico importado) também cobre o Pix: mesma data ± 3 dias
     const cobertoCripto = data => criptos.some(c => c.de && data >= c.de && data <= c.ate) ||
@@ -216,29 +222,31 @@
       if (!mesInteiro(e)) avisos.push(`Extrato de ${e.de} a ${e.ate} não cobre um mês inteiro; usei só para aportes.`);
       e.movs.forEach((m, i) => {
         const k = m.data.slice(0, 7), mm = M(k), id = `ext:${m.data}:${m.tipo}:${m.contraparte}:${m.valor}:${i}`;
-        const dec = decisoes[id], regra = regraDe(regras, m.contraparte);
+        const dec = decisoes[id], regra = regraDe(regras, m.contraparte, m.sentido);
         if (m.tipo === 'Pagamento de fatura') { mm.fatura += m.valor; return; }
         if (devolvido.has(m) && !dec) { mm.devolvido = (mm.devolvido || 0) + m.valor; return; }
         if (/NuInvest|Compra de Ações|Venda de Ações|Aplicação em investimento|Resgate/.test(m.tipo)) { // corretora: compras vêm pelas notas
           if (m.tipo === 'Aplicação em investimento' && m.sentido === 'out') { // aplicação fora das notas (renda fixa, fundo): pergunta o que é
             const t = dec?.tipo || regra?.tipo, cl = dec?.classe || regra?.classe;
-            if (t === 'investimento' && cl) out.aportes.push({data: m.data, ativo: dec?.ativo || regra?.ativo || 'Aplicação', classe: cl, valor: m.valor, origem: 'pdf'});
+            if (t === 'investimento' && cl) out.aportes.push({data: m.data, ativo: dec?.ativo || regra?.ativo || 'Aplicação', classe: cl, valor: m.valor, origem: dec ? 'revisao' : 'extrato'});
             else if (!t) revisar.push({id, data: m.data, sentido: m.sentido, tipoMov: m.tipo, contraparte: m.contraparte || 'Aplicação NuInvest', valor: m.valor, sugestao: 'movimentacao', motivo: 'Caixinha ou RDB: reserva (movimentação) ou investimento?'});
             return; }
           if (m.sentido === 'in' && m.tipo === 'Compra de Ações') { mm.estorno = (mm.estorno || 0) + m.valor; return; } // sobra da reserva da compra, já descontada na nota
           if (m.sentido === 'in' && resgates.has(m)) { mm.resgate = (mm.resgate || 0) + m.valor; return; }
+          if (m.sentido === 'in' && /^(Resgate|Venda de Ações)/.test(m.tipo)) { mm.resgate = (mm.resgate || 0) + m.valor; return; }   // volta de investimento, não é renda
           if (m.sentido === 'in') mm.entrada += m.valor; return; }
         const base = {id, data: m.data, sentido: m.sentido, tipoMov: m.tipo, contraparte: m.contraparte, valor: m.valor};
         if (m.propria) {
           if (m.sentido === 'out') { const t = dec?.tipo || regra?.tipo || (m.valor >= regras.limite ? (revisar.push({...base, sugestao: 'movimentacao', motivo: 'transferência para outra conta sua'}), 'movimentacao') : 'movimentacao');
             const cl = dec?.classe || regra?.classe;
+            if (t === 'gasto') { mm.gasto += m.valor; mm.itens.push({...base, tipo: 'gasto'}); return; }
             if (t === 'investimento' && (regra?.cripto || dec?.cripto)) { if (!cobertoCripto(m.data)) semCripto.push(m.data); } // cripto: aporte sai das conversões
-            else if (t === 'investimento' && cl) out.aportes.push({data: m.data, ativo: dec?.ativo || regra?.ativo || 'Transferência', classe: cl, valor: m.valor, origem: 'pdf'});
+            else if (t === 'investimento' && cl) out.aportes.push({data: m.data, ativo: dec?.ativo || regra?.ativo || 'Transferência', classe: cl, valor: m.valor, origem: dec ? 'revisao' : 'extrato'});
             mm.propriaOut += m.valor; return; }
           // a maior transferência própria recebida no mês é a renda; as outras pedem revisão
           const maior = e.movs.filter(x => x.propria && x.sentido === 'in' && x.data.slice(0, 7) === k).reduce((a, x) => x.valor > a.valor ? x : a, {valor: -1});
           const t = dec?.tipo || regra?.tipo || (maior === m ? 'entrada' : (revisar.push({...base, sugestao: 'movimentacao', motivo: 'transferência de outra conta sua'}), 'movimentacao'));
-          if (t === 'entrada') mm.entrada += m.valor; return; }
+          if (t === 'entrada') mm.entrada += m.valor; else if (t === 'reembolso') mm.reemb += m.valor; return; }
         if (m.tipo === 'Crédito em conta') { mm.credito += m.valor; mm.entrada += m.valor; return; }
         if (m.sentido === 'out') {
           let tipo = dec?.tipo || regra?.tipo, classe = dec?.classe || regra?.classe, ativo = dec?.ativo || regra?.ativo;
@@ -250,7 +258,7 @@
           if (tipo === 'gasto') mm.gasto += m.valor;
           if (tipo === 'investimento') { if (!classe) { if (!revisar.some(r => r.id === id)) revisar.push({...base, sugestao: 'investimento', motivo: 'falta a classe'}); }
             else if (regra?.cripto || dec?.cripto) { if (!cobertoCripto(m.data)) semCripto.push(m.data); }   // aporte de cripto sai das conversões, nunca do Pix
-            else out.aportes.push({data: m.data, ativo: ativo || m.contraparte, classe, valor: m.valor, origem: 'pdf'}); mm.invest += m.valor; }
+            else out.aportes.push({data: m.data, ativo: ativo || m.contraparte, classe, valor: m.valor, origem: dec ? 'revisao' : 'extrato'}); mm.invest += m.valor; }
           if (tipo !== 'investimento?' && tipo !== 'investimento') mm.itens.push({...base, tipo});
         } else {
           let tipo = dec?.tipo || regra?.tipo;
@@ -285,7 +293,7 @@
 
     // 3b) troca de regra "mês do pagamento" -> "mês das compras": ajusta o histórico que não tem PDF.
     // Saídas antigas = gastos(M) + fatura paga em M; passam a ser gastos(M) + fatura paga em M+1.
-    if (regras.fatura === 'compras' && ((S.regras || {}).fatura || 'pagamento') === 'pagamento') {
+    if (regras.fatura === 'compras' && (S.regras || {}).fatura === 'pagamento') {
       const pago = Object.fromEntries((S.faturas || []).map(f => [f.mes, f.valor]));
       for (const [k, v] of Object.entries(fat)) pago[k] = Math.round(v);   // pagamentos vistos nos PDFs
       const cobertos = new Set(out.meses.map(m => m.mes)); let n = 0; const sem = [];
@@ -309,14 +317,14 @@
     for (const nt of notas) for (const p of nt.pregoes) {
       const id = `nota:${p.numero}:${p.data}`;
       const repetida = ja.has(id);   // aporte continua saindo (o Importar ignora repetidos); a carteira não muda de novo
-      if (repetida) avisos.push(`Nota ${p.numero} de ${p.data} já importada antes; carteira não muda de novo.`); else out.importados.push(id);
+      if (repetida) avisos.push(`Nota ${p.numero} de ${p.data} já importada antes; carteira não muda de novo.`); else { out.importados.push(id); ja.add(id); }
       const porAtivo = {};
       const ren = {...RENOMEADOS, ...(regras.renomeados || {})};
       for (const g0 of p.negocios) { const g = ren[g0.ativo] ? {...g0, ativo: ren[g0.ativo]} : g0; if (g !== g0 && !avisos.some(a => a.startsWith(g0.ativo + ' '))) avisos.push(`${g0.ativo} agora é ${g.ativo}; somei na posição de ${g.ativo}.`); const a = porAtivo[g.ativo] = porAtivo[g.ativo] || {qC: 0, vC: 0, qV: 0, vV: 0}; if (g.cv === 'C') { a.qC += g.qtd; a.vC += g.valor; } else { a.qV += g.qtd; a.vV += g.valor; } }
       for (const [ativo, a] of Object.entries(porAtivo)) {
         const classe = classeDe(ativo), k = norm(ativo);
         if (classe === 'BDR') avisos.push(`${ativo} parece BDR (${p.data}).`);
-        if (a.qC) out.aportes.push({data: p.data, ativo, classe, valor: r2(a.vC), origem: 'pdf'});
+        if (a.qC) out.aportes.push({data: p.data, ativo, classe, valor: r2(a.vC), origem: 'nota'});
         if (repetida) continue;
         if (jaNaPosicao(p.data)) { soAporte++; continue; }
         let cur = pos.get(k);
@@ -331,10 +339,10 @@
     // 5) cripto: conversões BRL -> moeda viram aporte em "Reserva de valor"
     for (const c of criptos) for (const v of c.conversoes) {
       if (!v.ok) continue; const id = `cripto:${c.corretora}:${v.quando}:${v.par}`;
-      const repetida = ja.has(id); if (!repetida) out.importados.push(id);
+      const repetida = ja.has(id); if (!repetida) { out.importados.push(id); ja.add(id); }
       const ativoNome = m => NOME_CRIPTO[m] || m;
       if (v.vende.moeda === 'BRL') { const ativo = ativoNome(v.compra.moeda), k = norm(ativo), valor = r2(v.vende.qtd);
-        out.aportes.push({data: v.data, ativo, classe: 'Reserva de valor', valor, origem: 'pdf'});
+        out.aportes.push({data: v.data, ativo, classe: 'Reserva de valor', valor, origem: 'cripto'});
         if (repetida) continue;
         if (jaNaPosicao(v.data)) { soAporte++; continue; }
         let cur = pos.get(k); if (!cur) { cur = {ativo, classe: 'Reserva de valor', valor: 0}; pos.set(k, cur); }
@@ -347,7 +355,8 @@
     if (soAporte) avisos.push(`${soAporte} ${soAporte === 1 ? 'compra anterior' : 'compras anteriores'} a ${fotoPos.split('-').reverse().join('/')} (data das posições digitadas) entraram só como aporte, sem mexer na carteira.`);
     for (const p of pos.values()) if (p._somaCusto) { delete p._somaCusto; avisos.push(`${p.ativo}: somei o valor comprado ao valor da posição. Atualize pelo preço de hoje quando puder.`); }
     // aportes reais substituem os registrados no período coberto pelos extratos
-    if (extratos.length) out.aportes_periodo = {de: extratos.map(e => e.de).sort()[0], ate: extratos.map(e => e.ate).sort().at(-1)};
+    if (extratos.length) { out.aportes_periodo = {de: extratos.map(e => e.de).sort()[0], ate: extratos.map(e => e.ate).sort().at(-1)};
+      out.aportes_periodos = extratos.map(e => ({de: e.de, ate: e.ate})); }
     for (const p of pos.values()) if (p._mudou) { delete p._mudou; out.posicoes.push(p.qtd === 0 ? {ativo: p.ativo, classe: p.classe, qtd: 0} : p); }
     if (notas.length) resumo.push({tipo: 'notas', pregoes: notas.reduce((s, n) => s + n.pregoes.length, 0), compras: r2(out.aportes.filter(a => a.classe !== undefined).reduce((s, a) => s + a.valor, 0))});
 
@@ -357,7 +366,7 @@
     return {json: out, revisar, resumo, avisos};
   }
 
-  const api = {pdfLines, detectar, lerFatura, lerExtrato, lerNota, lerCripto, ler, montar, REGRAS_PADRAO, _norm: norm};
+  const api = {pdfLines, detectar, lerFatura, lerExtrato, lerNota, lerCripto, ler, montar, REGRAS_PADRAO, TIPOS_DO, _norm: norm};
   root.LeitorPDF = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

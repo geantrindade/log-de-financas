@@ -98,4 +98,24 @@ ok(r2.json.aportes.length === r.json.aportes.length && !(r2.json.posicoes || [])
   r4 = L.montar(d4, S4, S4.regras, {[ap.id]: {tipo: 'investimento', classe: 'Renda fixa', ativo: 'CDB'}});
   ok(r4.json.aportes.some(a => a.ativo === 'CDB' && a.classe === 'Renda fixa' && a.valor === 800), 'aplicação decidida vira aporte');
   ok(r4.json.aportes.some(a => a.ativo === 'CCCC3' && a.valor === 988) && r4.json.meses.find(x => x.mes === '2031-01').saidas === 300, 'compra da nota vira aporte e nada disso é saída (só a fatura)'); }
+// cenário 5 (revisão de 28/11): sentido das regras, resgate, extratos sobrepostos, nota repetida no lote, decisões em conta própria, migração
+{ const S5 = {meses: [{mes: '2032-01', saidas: 100, entradas: 100}], faturas: [{mes: '2032-01', valor: 50}], importados: [], aportes: [], posicoes: [{ativo: 'EEEE3', classe: 'Ações', qtd: 10, pm: 10}]};
+  const rg5 = {fatura: 'pagamento', contrapartes: [{padrao: 'FULANO', sentido: 'in', tipo: 'entrada'}]};
+  const e1 = ext('2032-01-01', '2032-01-31', [mov('2032-01-02','in','Transferência recebida pelo Pix','FULANO',300), mov('2032-01-03','out','Transferência enviada pelo Pix','FULANO',200),
+    mov('2032-01-04','in','Resgate','',1000), mov('2032-01-05','out','Pagamento de fatura','',50), mov('2032-01-06','out','Transferência enviada pelo Pix','CONTA PROPRIA BANCO Q',4000,true),
+    mov('2032-01-07','in','Transferência recebida pelo Pix','CONTA PROPRIA BANCO Q',9000,true), mov('2032-01-08','in','Transferência recebida pelo Pix','CONTA PROPRIA BANCO Q',100,true)]);
+  const e2 = ext('2032-01-20', '2032-02-10', [mov('2032-01-21','out','Transferência enviada pelo Pix','LOJA',999)]);
+  const nota = {tipo: 'nota', conferido: true, pregoes: [{data: '2032-01-09', numero: '5', conferido: true, negocios: [{cv: 'C', ativo: 'EEEE3', qtd: 10, valor: 100}]}]};
+  let r5 = L.montar([e1, e2, nota, nota], S5, rg5);
+  const j5 = r5.json.meses.find(x => x.mes === '2032-01');
+  ok(j5.entradas === 300 + 9000, 'regra "entrada" de FULANO não engole o Pix enviado a ele; resgate não é entrada');
+  ok(j5.saidas === 200 + 50, 'Pix enviado a FULANO conta como gasto; extrato sobreposto não soma a compra de 999');
+  ok(r5.avisos.some(a => /se sobrepõe/.test(a)), 'extrato sobreposto avisado');
+  ok(r5.json.posicoes.find(p => p.ativo === 'EEEE3').qtd === 20, 'nota repetida no mesmo lote mexe na carteira uma vez só');
+  ok(r5.json.aportes.every(a => a.origem === 'nota') && r5.json.aportes_periodos.length === 1, 'aporte de nota tem origem "nota"; um período por extrato aceito');
+  ok(!r5.json.faturas_substituir, 'sem regra "pagamento" explícita no histórico, a migração não roda');
+  const idP = r5.revisar.find(x => x.contraparte === 'CONTA PROPRIA BANCO Q' && x.sentido === 'out').id, idR = r5.revisar.find(x => x.contraparte === 'CONTA PROPRIA BANCO Q' && x.sentido === 'in').id;
+  r5 = L.montar([e1, nota], S5, rg5, {[idP]: {tipo: 'gasto'}, [idR]: {tipo: 'reembolso'}});
+  const k5 = r5.json.meses.find(x => x.mes === '2032-01');
+  ok(k5.saidas === 200 + 50 + 4000 - 100, 'conta própria: decisão "gasto" na saída e "reembolso" na entrada são respeitadas'); }
 console.log(out.join('\n')); console.log(out.filter(x => x.startsWith('FAIL')).length + ' falhas de ' + out.length);

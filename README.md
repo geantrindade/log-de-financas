@@ -27,7 +27,7 @@ Depois lê `financas.enc` pela contents API do GitHub, para nunca pegar uma cóp
 **Não existe salvamento automático.** Cada alteração entra num histórico. Lá dá para voltar a qualquer ponto ou descartar tudo.
 **Salvar** grava `financas.enc` com `PUT /repos/{owner}/{repo}/contents/financas.enc`, num commit chamado `Update data`.
 A gravação leva o sha atual. Se o arquivo mudou em outro dispositivo, o GitHub recusa e nada é sobrescrito.
-Nesse caso, use Exportar, recarregue a página, importe o arquivo exportado e salve.
+Nesse caso, recarregue a página e refaça as alterações. Não importe um export antigo: ele desfaria o que foi salvo no outro dispositivo.
 O site pergunta antes de fechar a aba e antes de bloquear se houver alterações não salvas.
 
 **O que você aceita ao usar isto:** os arquivos cifrados são públicos e a senha é a única barreira.
@@ -87,7 +87,8 @@ Regras pessoais (instituições, contas próprias, tickers renomeados em `regras
 
 - A fatura conta no mês das compras, o mês anterior ao do pagamento.
 - Aportes vêm das notas de negociação e das conversões de cripto, nunca do Pix para a corretora.
-- No período coberto pelos extratos, os aportes do log antigo e de PDF são substituídos pelos reais; os digitados à mão e os de histórico ficam.
+- No período de cada extrato, os aportes do log antigo e os tirados de extratos são substituídos pelos reais. Ficam os digitados à mão, os de histórico, os de notas e conversões e os decididos em "A revisar".
+- Uma regra de "sempre assim" vale só para o sentido em que foi criada (dinheiro que entra ou que sai).
 - Compras até `meta.posicoes_em` (data em que a carteira foi digitada) viram só aporte, sem somar de novo na carteira.
 
 **Exportar** baixa todos os dados em texto aberto. Guarde fora do repositório e apague depois.

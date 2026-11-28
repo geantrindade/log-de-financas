@@ -763,16 +763,16 @@ function updSave() {
 async function doSave() {
   if (A.saving || !isDirty()) return !isDirty();
   A.saving = true; saveErr = ''; updSave();
-  const snap = snapNow();
+  const snap = snapNow(), n0 = hist.length;
   try {
     const text = await encryptWith(A.chave, snap);
     A.sha = await putFile(A.token, DATA_FILE, text, A.sha, 'Update data');
     savedSnap = snap;
-    if (snapNow() === snap) hist = [];
+    hist = hist.slice(n0);   // alterações feitas durante a gravação continuam pendentes
     hideBanner();
     return true;
   } catch (e) {
-    if (isConflict(e)) saveErr = 'O arquivo foi alterado em outro dispositivo e nada foi gravado. Para não perder o que fez aqui: Exportar, recarregar a página, Importar o arquivo exportado e salvar.';
+    if (isConflict(e)) saveErr = 'O arquivo foi alterado em outro dispositivo e nada foi gravado. Recarregue a página e refaça as alterações (use Exportar antes se quiser uma cópia de referência; não importe o export, isso desfaria o que foi salvo no outro dispositivo).';
     else if (isAuthError(e)) { saveErr = describeError(e) + ' Troque o token e salve de novo.'; showTokenBanner(e); }
     else saveErr = describeError(e);
     toast(saveErr, {ms: 15000});
@@ -795,7 +795,7 @@ document.addEventListener('click', e => {
 });
 $('#save').onclick = () => { drawHist(); $('#d-hist').showModal(); };
 // Trava de teste local: em localhost, gravar no repositório exige confirmação explícita a cada vez.
-const LOCAL = (() => { const h = []; try { h.push(location.hostname, new URL(document.baseURI).hostname); } catch (_) {} return h.some(x => ['localhost', '127.0.0.1', '[::1]'].includes(x)); })();
+const LOCAL = !/\.github\.io$/i.test(location.hostname);
 let localResolve = null;
 function confirmaLocal() {
   if (!LOCAL) return Promise.resolve(true);
@@ -1172,7 +1172,7 @@ function drawInvest() {
     <li>Reserva de emergência<span class="num">${BRL(S.patrimonio.reserva)}</span></li>
     <li class="muted" style="font-size:.82rem">${DEC(div(S.patrimonio.reserva, gasto))} de 6 meses${S.patrimonio.reserva < rm ? `<br>faltam ${BRL(rm - S.patrimonio.reserva)}` : ''}</li>
     ${S.patrimonio.a_receber.map(x => `<li>${esc(x.descricao)} <span class="muted">a receber</span><span class="num">${BRL(x.valor)}</span></li>`).join('')}
-    ${(S.patrimonio.recebidos||[]).map(r => `<li class="pos" style="font-size:.82rem">✓ ${esc(r.descricao)}: ${BRL(r.valor)} em ${String(r.data||'').split('-').reverse().join('/')} → ${esc(r.destino)}</li>`).join('')}
+    ${(S.patrimonio.recebidos||[]).map(r => `<li class="pos" style="font-size:.82rem">✓ ${esc(r.descricao)}: ${BRL(r.valor)} em ${esc(String(r.data||'').split('-').reverse().join('/'))} → ${esc(r.destino)}</li>`).join('')}
     ${(S.patrimonio.bens||[]).map(b => `<li>${esc(b.descricao)} <span class="muted">bem</span><span class="num">${BRL(b.valor)}</span></li>${b.obs?`<li class="muted" style="font-size:.78rem">${esc(b.obs)}</li>`:''}`).join('')}
   </ul>${rec ? '<button type="button" class="btn small" id="b-receb" style="margin-top:.6rem">Registrar recebimento</button>' : ''}
   <p class="note">Bens não entram no patrimônio investido nem nas projeções.</p>`;
@@ -1236,7 +1236,7 @@ $('#receb-ok').onclick = () => {
   if (!(v > 0) || v > it.valor) { $('#receb-err').textContent = `Valor precisa estar entre 0 e ${BRL(it.valor)}.`; return; }
   $('#d-receb').close();
   change(`Recebimento de ${BRL(v)} registrado (${it.descricao} → ${dest})`, () => {
-    it.valor -= v; if (it.valor <= 0) S.patrimonio.a_receber.splice(S.patrimonio.a_receber.indexOf(it), 1);
+    it.valor = Math.round((it.valor - v) * 100) / 100; if (it.valor <= 0) tira(S.patrimonio.a_receber, it);
     S.patrimonio.recebidos.push({descricao: it.descricao, valor: v, data, destino: dest});
     if (dest === 'Reserva de emergência') S.patrimonio.reserva += v;
     else { const p = S.posicoes.find(x=>x.ativo===dest); if (p.valor != null) p.valor += v; else p.ajuste = (p.ajuste||0) + v; }
@@ -1361,13 +1361,21 @@ const isYM = s => typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
 const isDate = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s));
 const isNum = v => typeof v === 'number' && isFinite(v);
 const isCor = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
+const isStr = v => typeof v === 'string' && v.trim() !== '';
+const tira = (lista, item) => { const k = lista.indexOf(item); if (k >= 0) lista.splice(k, 1); };
 // Valida o JSON e devolve {ops, preview, errors, warnings}; nada é aplicado aqui.
 function planImport(j) {
   const errors = [], warns = [], ops = [], pv = {};
   const add = (sec, txt) => (pv[sec] = pv[sec] || []).push(txt);
   if (!j || typeof j !== 'object' || Array.isArray(j)) return {errors:['O conteúdo precisa ser um objeto JSON.'], warnings: [], ops: [], preview: {}};
   if (j.versao !== 1) errors.push('Campo "versao" precisa ser 1.');
-  const known = ['versao','_comentario','meta','fases','meses','faturas','contas','aportes','posicoes','classes','proventos','cambio','patrimonio','importados','regras','aportes_periodo','faturas_substituir'];
+  const known = ['versao','_comentario','meta','fases','meses','faturas','contas','aportes','posicoes','classes','proventos','cambio','patrimonio','importados','regras','aportes_periodo','aportes_periodos','faturas_substituir'];
+  // a mesma chave duas vezes no arquivo aplicaria duas vezes (ou removeria o item errado)
+  const dup = (k, chave) => { if (!Array.isArray(j[k])) return; const vistos = new Set();
+    j[k].forEach((x, i) => { const c = chave(x); if (c == null) return; if (vistos.has(c)) errors.push(`${k}[${i}] repete outro item da mesma lista (${c}).`); vistos.add(c); }); };
+  dup('meses', x => x?.mes); dup('faturas', x => x?.mes); dup('proventos', x => x?.mes);
+  dup('contas', x => x?.categoria && x?.nome ? norm(x.categoria) + ' › ' + norm(x.nome) : null);
+  dup('posicoes', x => x?.ativo ? norm(x.ativo) : null); dup('classes', x => x?.nome ? norm(x.nome) : null);
   if (j.importados != null) { if (!Array.isArray(j.importados) || j.importados.some(x => typeof x !== 'string')) errors.push('"importados" precisa ser uma lista de textos.');
     else { const novos = j.importados.filter(x => !(S.importados || []).includes(x)); if (novos.length) { add('Documentos', `${novos.length} ${novos.length===1?'nota registrada':'notas registradas'} como importadas`); ops.push(() => S.importados = [...(S.importados || []), ...novos]); } } }
   if (j.regras != null) { const rg = j.regras;
@@ -1392,8 +1400,10 @@ function planImport(j) {
     const at = `meses[${i}]`;
     if (!isYM(m?.mes)) { errors.push(`${at}.mes precisa ser "AAAA-MM".`); return; }
     for (const k of ['saidas','entradas']) if (m[k] != null && !(isNum(m[k]) && m[k] >= 0)) { errors.push(`${at}.${k} precisa ser número ≥ 0.`); return; }
-    if (m.eventos != null && (!Array.isArray(m.eventos) || m.eventos.some(e => !['saida','entrada','nota'].includes(e?.tipo) || !e.descricao || (e.valor != null && !isNum(e.valor))))) { errors.push(`${at}.eventos: cada item precisa de tipo (saida, entrada ou nota), descricao e valor numérico opcional.`); return; }
-    if (m.partes != null && (!Array.isArray(m.partes) || m.partes.some(p => !p?.descricao || !isNum(p.valor)))) { errors.push(`${at}.partes: cada item precisa de descricao e valor.`); return; }
+    if (m.fase != null && !isStr(m.fase)) { errors.push(`${at}.fase precisa ser um texto.`); return; }
+    if (m.marco != null && typeof m.marco !== 'string') { errors.push(`${at}.marco precisa ser um texto.`); return; }
+    if (m.eventos != null && (!Array.isArray(m.eventos) || m.eventos.some(e => !['saida','entrada','nota'].includes(e?.tipo) || !isStr(e.descricao) || (e.valor != null && !isNum(e.valor))))) { errors.push(`${at}.eventos: cada item precisa de tipo (saida, entrada ou nota), descricao e valor numérico opcional.`); return; }
+    if (m.partes != null && (!Array.isArray(m.partes) || m.partes.some(p => !isStr(p?.descricao) || !isNum(p.valor)))) { errors.push(`${at}.partes: cada item precisa de descricao e valor.`); return; }
     const old = S.meses.find(x=>x.mes===m.mes);
     if (!old) {
       if (m.saidas == null || m.entradas == null) { errors.push(`${at}: mês novo precisa de saidas e entradas.`); return; }
@@ -1422,42 +1432,43 @@ function planImport(j) {
     ops.push(() => { const o = S.faturas.find(x=>x.mes===f.mes); o ? Object.assign(o, {valor:f.valor, ...(f.nota!=null?{nota:f.nota}:{})}) : S.faturas.push({mes:f.mes, valor:f.valor, ...(f.nota!=null?{nota:f.nota}:{})}); S.faturas.sort((a,b)=>a.mes.localeCompare(b.mes)); });
   });
   arr('contas').forEach((c,i) => {
-    if (!c?.categoria || !c.nome) { errors.push(`contas[${i}] precisa de categoria e nome.`); return; }
+    if (!isStr(c?.categoria) || !isStr(c.nome)) { errors.push(`contas[${i}] precisa de categoria e nome (textos).`); return; }
     const old = S.contas.find(x => norm(x.categoria)===norm(c.categoria) && norm(x.nome)===norm(c.nome));
     if (c.remover) { if (!old) { warns.push(`contas[${i}]: "${c.nome}" não existe, nada a remover.`); return; }
-      add('Contas fixas', `remover ${c.categoria} › ${c.nome}`); ops.push(() => S.contas.splice(S.contas.indexOf(old), 1)); return; }
+      add('Contas fixas', `remover ${c.categoria} › ${c.nome}`); ops.push(() => tira(S.contas, old)); return; }
     if (!isNum(c.valor) || c.valor < 0) { errors.push(`contas[${i}].valor precisa ser número ≥ 0.`); return; }
     if (old && old.valor === c.valor && (c.obs == null || c.obs === old.obs)) return;
     add('Contas fixas', old ? `${c.categoria} › ${c.nome}: ${BRL(old.valor)} → ${BRL(c.valor)}` : `nova: ${c.categoria} › ${c.nome}, ${BRL(c.valor)}`);
     ops.push(() => old ? Object.assign(old, {valor:c.valor, ...(c.obs!=null?{obs:c.obs}:{})}) : S.contas.push({categoria:c.categoria, nome:c.nome, valor:c.valor, obs:c.obs}));
   });
   // aportes_periodo: só apaga aportes sem origem (log antigo) ou de origem "pdf"; os manuais e os de histórico ficam.
-  const per = j.aportes_periodo;
-  if (per != null) { if (!isDate(per.de) || !isDate(per.ate)) errors.push('aportes_periodo precisa de de e ate "AAAA-MM-DD".');
+  // aportes_periodos: um intervalo por extrato (sem buracos); aportes_periodo é o formato antigo, de um intervalo só
+  const pers = j.aportes_periodos != null ? j.aportes_periodos : j.aportes_periodo != null ? [j.aportes_periodo] : null;
+  if (pers != null) { if (!Array.isArray(pers) || pers.some(p => !isDate(p?.de) || !isDate(p?.ate))) errors.push('aportes_periodos precisa de uma lista de {de, ate} "AAAA-MM-DD".');
     else { const novos = arr('aportes'), igual = (x, a) => x.data===a.data && x.ativo===a.ativo && x.valor===a.valor;
-      const sai = S.aportes.filter(x => x.data >= per.de && x.data <= per.ate && (!x.origem || x.origem === 'pdf') && !novos.some(a => igual(x, a)));
+      const sai = S.aportes.filter(x => pers.some(p => x.data >= p.de && x.data <= p.ate) && (!x.origem || x.origem === 'extrato') && !novos.some(a => igual(x, a)));
       sai.forEach(x => add('Aportes', `${x.data.split('-').reverse().join('/')} ${x.ativo}: ${BRL(x.valor)} removido (sem comprovante nos PDFs)`));
       if (sai.length) ops.push(() => { S.aportes = S.aportes.filter(x => !sai.includes(x)); }); } }
   let jaAp = 0;
   arr('aportes').forEach((a,i) => {
-    if (!isDate(a?.data) || !a.ativo || !a.classe || !isNum(a.valor)) { errors.push(`aportes[${i}] precisa de data "AAAA-MM-DD", ativo, classe e valor.`); return; }
-    if (S.aportes.some(x => x.data===a.data && x.ativo===a.ativo && x.valor===a.valor)) { jaAp++; return; }
+    if (!isDate(a?.data) || !isStr(a.ativo) || !isStr(a.classe) || !isNum(a.valor)) { errors.push(`aportes[${i}] precisa de data "AAAA-MM-DD", ativo, classe e valor.`); return; }
+    if (S.aportes.some(x => x.data===a.data && x.ativo===a.ativo && x.valor===a.valor) || arr('aportes').slice(0, i).some(x => x?.data===a.data && x?.ativo===a.ativo && x?.valor===a.valor)) { jaAp++; return; }
     add('Aportes', `${a.data.split('-').reverse().join('/')} ${a.ativo}: ${BRL(a.valor)}`); ops.push(() => S.aportes.push({data:a.data, ativo:a.ativo, classe:a.classe, valor:a.valor, ...(a.origem ? {origem:a.origem} : {})}));
   });
   if (jaAp) warns.push(`${jaAp} ${jaAp===1?'aporte já estava registrado':'aportes já estavam registrados'}, ${jaAp===1?'ignorado':'ignorados'}.`);
   arr('posicoes').forEach((p,i) => {
     const okQ = isNum(p?.qtd) && isNum(p?.pm) && isNum(p?.variacao), okV = isNum(p?.valor);
-    if (!p?.ativo || !p.classe || !(okQ || okV || p.qtd === 0)) { errors.push(`posicoes[${i}] precisa de ativo, classe e (valor) ou (qtd, pm, variacao).`); return; }
+    if (!isStr(p?.ativo) || !isStr(p.classe) || !(okQ || okV || p.qtd === 0)) { errors.push(`posicoes[${i}] precisa de ativo, classe e (valor) ou (qtd, pm, variacao).`); return; }
     if (p.moeda != null && !/^[A-Z]{3}$/.test(p.moeda)) { errors.push(`posicoes[${i}].moeda precisa ser um código como "BRL" ou "USD".`); return; }
     const old = S.posicoes.find(x => norm(x.ativo)===norm(p.ativo));
-    if (p.qtd === 0) { if (old) { add('Posições', `${p.ativo}: zerada, sai da carteira`); ops.push(() => S.posicoes.splice(S.posicoes.indexOf(old),1)); } return; }
+    if (p.qtd === 0) { if (old) { add('Posições', `${p.ativo}: zerada, sai da carteira`); ops.push(() => tira(S.posicoes, old)); } return; }
     const nv = {ativo:p.ativo, classe:p.classe, ...(okQ ? {qtd:p.qtd, pm:p.pm, variacao:p.variacao, proventos:isNum(p.proventos)?p.proventos:0, moeda:p.moeda||'BRL'} : {valor:p.valor}), ...(isNum(p.ajuste)?{ajuste:p.ajuste}:{})};
     if (old && Object.keys(nv).every(k => old[k] === nv[k]) && Object.keys(old).every(k => k in nv)) return;
     add('Posições', old ? `${p.ativo}: ${BRL(valorPos(old))} → ${BRL(valorPos(nv))}` : `${p.ativo} (${p.classe}): nova, ${BRL(valorPos(nv))}`);
     ops.push(() => old ? (Object.keys(old).forEach(k => delete old[k]), Object.assign(old, nv)) : S.posicoes.push(nv));
   });
   arr('classes').forEach((c,i) => {
-    if (!c?.nome || !isNum(c.objetivo)) { errors.push(`classes[${i}] precisa de nome e objetivo (%).`); return; }
+    if (!isStr(c?.nome) || !isNum(c.objetivo)) { errors.push(`classes[${i}] precisa de nome e objetivo (%).`); return; }
     if (c.cor != null && !isCor(c.cor)) { errors.push(`classes[${i}].cor precisa ser "#RRGGBB".`); return; }
     const old = S.classes.find(x => norm(x.nome)===norm(c.nome));
     if (old && old.objetivo === c.objetivo && (c.cor == null || c.cor === old.cor)) return;
@@ -1475,21 +1486,21 @@ function planImport(j) {
   if (j.patrimonio != null) {
     const p = j.patrimonio;
     if (p.reserva != null) { if (!isNum(p.reserva)) errors.push('patrimonio.reserva precisa ser número.'); else if (p.reserva !== S.patrimonio.reserva) { add('Patrimônio', `reserva ${BRL(S.patrimonio.reserva)} → ${BRL(p.reserva)}`); ops.push(() => S.patrimonio.reserva = p.reserva); } }
-    if (p.a_receber != null) { if (!Array.isArray(p.a_receber) || p.a_receber.some(x => !x?.descricao || !isNum(x.valor) || (x.previsao != null && !isYM(x.previsao)))) errors.push('patrimonio.a_receber: cada item precisa de descricao, valor e previsao "AAAA-MM" opcional.');
+    if (p.a_receber != null) { if (!Array.isArray(p.a_receber) || p.a_receber.some(x => !isStr(x?.descricao) || !isNum(x.valor) || (x.previsao != null && !isYM(x.previsao)))) errors.push('patrimonio.a_receber: cada item precisa de descricao, valor e previsao "AAAA-MM" opcional.');
       else p.a_receber.forEach(x => { const old = S.patrimonio.a_receber.find(y => norm(y.descricao)===norm(x.descricao));
         if (old && old.valor === x.valor && (x.previsao == null || x.previsao === old.previsao)) return;
         if (!old && x.valor === 0) return;
         add('Patrimônio', `a receber "${x.descricao}": ${old ? BRL(old.valor) + ' → ' : ''}${BRL(x.valor)}${x.valor===0?' (quitado, será removido)':''}`);
-        ops.push(() => { const ar = S.patrimonio.a_receber; if (x.valor === 0) ar.splice(ar.indexOf(old),1);
+        ops.push(() => { const ar = S.patrimonio.a_receber; if (x.valor === 0) tira(ar, old);
           else if (old) Object.assign(old, {valor:x.valor, ...(x.previsao?{previsao:x.previsao}:{})}); else ar.push({descricao:x.descricao, valor:x.valor, ...(x.previsao?{previsao:x.previsao}:{})}); }); }); }
-    if (p.bens != null) { if (!Array.isArray(p.bens) || p.bens.some(x => !x?.descricao || !isNum(x.valor))) errors.push('patrimonio.bens: cada item precisa de descricao e valor.');
+    if (p.bens != null) { if (!Array.isArray(p.bens) || p.bens.some(x => !isStr(x?.descricao) || !isNum(x.valor) || (x.data != null && !/^\d{4}-\d{2}(-\d{2})?$/.test(x.data)) || (x.obs != null && typeof x.obs !== 'string'))) errors.push('patrimonio.bens: cada item precisa de descricao e valor.');
       else p.bens.forEach(x => { const old = S.patrimonio.bens.find(y => norm(y.descricao)===norm(x.descricao));
         if (old && old.valor === x.valor && (x.obs == null || x.obs === old.obs) && (x.data == null || x.data === old.data)) return;
         if (!old && x.valor === 0) return;
         add('Patrimônio', `bem "${x.descricao}": ${old ? BRL(old.valor) + ' → ' : ''}${BRL(x.valor)}${x.valor===0?' (vendido, sai)':''}`);
-        ops.push(() => { const bs = S.patrimonio.bens; if (x.valor === 0) bs.splice(bs.indexOf(old),1);
+        ops.push(() => { const bs = S.patrimonio.bens; if (x.valor === 0) tira(bs, old);
           else if (old) Object.assign(old, {valor:x.valor, ...(x.data?{data:x.data}:{}), ...(x.obs?{obs:x.obs}:{})}); else bs.push({descricao:x.descricao, valor:x.valor, ...(x.data?{data:x.data}:{}), ...(x.obs?{obs:x.obs}:{})}); }); }); }
-    if (p.recebidos != null) { if (!Array.isArray(p.recebidos) || p.recebidos.some(x => !x?.descricao || !isNum(x.valor))) errors.push('patrimonio.recebidos: cada item precisa de descricao e valor.');
+    if (p.recebidos != null) { if (!Array.isArray(p.recebidos) || p.recebidos.some(x => !isStr(x?.descricao) || !isNum(x.valor) || (x.data != null && !isDate(x.data)) || (x.destino != null && typeof x.destino !== 'string'))) errors.push('patrimonio.recebidos: cada item precisa de descricao e valor.');
       else p.recebidos.forEach(x => { if (S.patrimonio.recebidos.some(y => y.descricao===x.descricao && y.valor===x.valor && y.data===x.data)) return;
         add('Patrimônio', `recebido "${x.descricao}": ${BRL(x.valor)}`);
         ops.push(() => S.patrimonio.recebidos.push({descricao:x.descricao, valor:x.valor, data:x.data, destino:x.destino})); }); }
@@ -1498,7 +1509,7 @@ function planImport(j) {
 }
 let pending = null;
 const resetImport = () => { pending = null; $('#imp-apply').disabled = true; $('#imp-prev').hidden = true; $('#imp-err').textContent = ''; };
-function openImport() { $('#imp-file').value = ''; $('#imp-text').value = ''; pdfDocs = []; pdfDec = {}; pdfLembrar = {}; pdfNao = []; pdfJson = []; $('#pdf-out').hidden = true; resetImport(); $('#d-import').showModal(); }
+function openImport() { $('#imp-file').value = ''; $('#imp-text').value = ''; pdfDocs = []; pdfDec = {}; pdfLembrar = {}; pdfNao = []; pdfJson = []; $('#pdf-out').hidden = true; $('#pdf-out').innerHTML = ''; resetImport(); $('#d-import').showModal(); }
 $('#b-import').onclick = openImport;
 $('#b-import2').onclick = openImport;
 const avisoPdf = nome => `${nome ? esc(nome) + ' é' : 'Isto é'} um PDF, não um JSON. Escolha os PDFs no campo "PDFs do Nubank", acima.`;
@@ -1532,7 +1543,7 @@ const TIPOS_OUT = [['gasto','Gasto'],['investimento','Investimento'],['patrimoni
 const TIPOS_IN = [['entrada','Entrada'],['reembolso','Reembolso (abate das saídas)'],['movimentacao','Entre contas minhas'],['ignorar','Ignorar']];
 $('#pdf-files').onchange = async e => {
   const files = [...e.target.files]; if (!files.length) return;
-  const box = $('#pdf-out'); box.hidden = false;
+  const box = $('#pdf-out'); box.hidden = false; box.innerHTML = '<p class="muted">Verificando os arquivos…</p>';
   // só PDFs entram aqui: o resto é recusado antes de carregar o leitor (um JSON vai em "Importar um JSON")
   const pdfs = [], jsons = [], outros = [];
   for (const f of files) { const cab = new TextDecoder().decode(new Uint8Array(await f.slice(0, 5).arrayBuffer()));
@@ -1589,7 +1600,7 @@ $('#pdf-out').addEventListener('click', e => {
   if (e.target.id !== 'pdf-gerar' || !pdfLast) return;
   const rg = regrasAtuais(); rg.fatura = $('#pdf-fatura').value; rg.fatura_ok = true;
   for (const x of pdfLast.r.revisar) { if (!pdfLembrar[x.id] || !x.contraparte) continue; const d = pdfDec[x.id] || {tipo: x.sugestao};
-    rg.contrapartes = rg.contrapartes.filter(c => !x.contraparte.includes(LeitorPDF._norm(c.padrao))).concat({padrao: x.contraparte, tipo: d.tipo, ...(d.classe ? {classe: d.classe} : {}), ...(d.ativo ? {ativo: d.ativo} : {})}); }
+    rg.contrapartes = rg.contrapartes.filter(c => !(LeitorPDF._norm(c.padrao) === x.contraparte && (c.sentido ? c.sentido === x.sentido : LeitorPDF.TIPOS_DO[x.sentido].includes(c.tipo)))).concat({padrao: x.contraparte, sentido: x.sentido, tipo: d.tipo, ...(d.classe ? {classe: d.classe} : {}), ...(d.ativo ? {ativo: d.ativo} : {})}); }
   const Sx = pdfLast.Sx, r = LeitorPDF.montar(pdfDocs, Sx, rg, pdfDec); const j = r.json;
   if (!S.meta.posicoes_em) j.meta = {posicoes_em: Sx.meta.posicoes_em};
   const falta = r.revisar.filter(x => (pdfDec[x.id]?.tipo || x.sugestao) === 'investimento' && !(pdfDec[x.id]?.classe));
@@ -1634,12 +1645,19 @@ function deduceRepo() {
 }
 let cofreText = null;
 async function start() {
-  let res;
-  try { res = await fetch(VAULT_FILE + '?t=' + Date.now(), { cache: 'no-store' }); }
-  catch (_) { return fatal('Falha de rede ao buscar o cofre.'); }
-  if (res.status === 404) return showSetup();
-  if (!res.ok) return fatal(`Erro ${res.status} ao buscar o cofre.`);
-  cofreText = await res.text();
+  // O cofre vem da API do GitHub (o repositório é público), para não pegar uma cópia velha do Pages depois de trocar a senha.
+  const d = deduceRepo();
+  if (d.owner) { A.owner = d.owner; A.repo = d.repo;
+    try { const f = await getFile(null, VAULT_FILE); if (!f) return showSetup(); cofreText = f.text; }
+    catch (_) { /* limite da API ou rede: usa a cópia do Pages */ } }
+  if (cofreText == null) {
+    let res;
+    try { res = await fetch(VAULT_FILE + '?t=' + Date.now(), { cache: 'no-store' }); }
+    catch (_) { return fatal('Falha de rede ao buscar o cofre.'); }
+    if (res.status === 404) return showSetup();
+    if (!res.ok) return fatal(`Erro ${res.status} ao buscar o cofre.`);
+    cofreText = await res.text();
+  }
   const rem = await loadRemembered();
   if (rem && rem.cofre && rem.chave) {
     try {
