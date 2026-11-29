@@ -15,7 +15,7 @@
   --field: #4A5160; --text: #E6E8EC; --text-2: #A3ABBA; --accent: #8FA2FF;
   --on-accent: #14161B; --warn: #F0A070; --danger: #F07070;
   --in: #4FD1B5; --out: #F07070; --card: #F5A25D;
-  --c-contas: #6FD3E0; --c-fatura: #F5A25D; --c-aporte: #C4A7FF;
+  --c-contas: #6FD3E0; --c-fatura: #F5A25D; --c-aporte: #C4A7FF; --c-ben: #8FD694;
   --radius: 10px; color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -377,10 +377,11 @@ details.more[open] > summary::before { content: '▾ '; }
   </div>
   <div class="panel">
     <h2>Premissas</h2>
+    <div class="field"><label>Benefícios por mês (vales e auxílios da empresa), fica salvo no log</label><div class="range"><input class="numin" id="nben" inputmode="decimal" placeholder="0" title="R$ por mês"></div></div>
     <div class="field"><label>Patrimônio inicial (investimentos + reserva + a receber)</label><div class="range"><input type="range" id="p0" min="0" max="1000000" step="5000"><input class="numin" id="n0" inputmode="decimal"></div></div>
-    <div class="field"><label>Renda mensal hoje (média típica de 12 meses)</label><div class="range"><input type="range" id="pin" min="0" max="50000" step="500"><input class="numin" id="nin" inputmode="decimal"></div></div>
+    <div class="field"><label>Renda mensal hoje (média típica de 12 meses + benefícios)</label><div class="range"><input type="range" id="pin" min="0" max="50000" step="500"><input class="numin" id="nin" inputmode="decimal"></div></div>
     <div class="field"><label>Aumento da renda ao ano (%): reajustes, promoções</label><div class="range"><input type="range" id="pg" min="0" max="15" step="0.1"><input class="numin" id="ng" inputmode="decimal" title="% ao ano"></div></div>
-    <div class="field"><label>Gasto mensal hoje (gasto típico de 12 meses)</label><div class="range"><input type="range" id="pout" min="0" max="40000" step="500"><input class="numin" id="nout" inputmode="decimal"></div></div>
+    <div class="field"><label>Gasto mensal hoje (gasto típico de 12 meses + benefícios)</label><div class="range"><input type="range" id="pout" min="0" max="40000" step="500"><input class="numin" id="nout" inputmode="decimal"></div></div>
     <div class="field"><label>Aumento do gasto ao ano (%): inflação + padrão de vida</label><div class="range"><input type="range" id="pgo" min="0" max="15" step="0.1"><input class="numin" id="ngo" inputmode="decimal" title="% ao ano"></div></div>
     <div class="field"><label>Rendimento dos investimentos ao ano (%)</label><div class="range"><input type="range" id="pr" min="0" max="20" step="0.5" value="10"><input class="numin" id="nr" inputmode="decimal" title="% ao ano"></div></div>
     <div class="field"><label>Inflação ao ano (%), padrão: IPCA dos últimos 12 meses</label><div class="range"><input type="range" id="pi" min="0" max="15" step="0.1" value="4.63"><input class="numin" id="ni" inputmode="decimal" title="% ao ano"></div></div>
@@ -901,7 +902,7 @@ function bars(el, data, o) {
 function lines(el, xs, ys, {colors, height=230, dash=[], xlabel=x=>x, zero=false, ref=null}) {
   const W = Math.max(300, el.clientWidth || 760), H = height, L = 46, R = 10, T = 10, B = 24;
   const all = ys.flat().concat(ref ? ref.ys : []).filter(isFinite); let min = Math.min(...all, zero ? 0 : Infinity), max = Math.max(...all, zero ? 0 : -Infinity);
-  const pad = (max-min)*0.06 || 1; min -= pad; max += pad;
+  const pad = (max-min)*0.06 || 1, semNeg = min >= 0; min -= pad; max += pad; if (zero && semNeg) min = 0;   // sem valor negativo, o eixo não desce abaixo de zero
   const n = xs.length, x = k => L + (W-L-R)*k/Math.max(1,n-1), y = v => T + (H-T-B)*(1-(v-min)/(max-min));
   let g = '';
   for (let t = 0; t <= 4; t++) { const v = min+(max-min)*t/4; g += `<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-5}" y="${y(v)+4}" text-anchor="end">${K(v)}</text>`; }
@@ -965,29 +966,33 @@ function drawKpis() {
   $('#kpis').innerHTML =
     (() => { const st = avg(l12.map(m=>m.iT-m.oT)), stot = avg(l12.map(m=>m.b)), it = avg(l12.map(m=>m.iT)), itot = avg(l12.map(m=>m.i));
       return kpi('Saldo típico (12 m)', BRL(st), `com extraordinários: ${BRL(stot)}<br>entradas típicas: ${BRL(it)}<br>entradas com extraordinários: ${BRL(itot)}`, st < 0 ? 'neg' : 'pos'); })() +
-    kpi('Gasto típico (12 m)', BRL(gt), `com extraordinários: ${BRL(gtot)}`) +
-    (() => { const ent = avg(l12.map(m=>m.i)), tx = ent ? Math.round(100*(1 - gtot/ent)) : 0;
-      return kpi('Taxa de poupança (12 m)', tx + '%', `de cada R$ 100, sobram R$ ${tx}<br>entram ${BRL(ent)} por mês<br>saem ${BRL(gtot)} por mês`); })() +
-    (() => { const r = S.patrimonio.reserva, meta = 6*gtot, falta = Math.max(0, meta - r);
+    kpi('Gasto típico (12 m)', BRL(gt), `com extraordinários: ${BRL(gtot)}${BEN() ? `<br>com benefícios: ${BRL(gt + BEN())}` : ''}`) +
+    (() => { const b = BEN(), ent = avg(l12.map(m=>m.i)) + b, sai = gtot + b, tx = ent ? Math.round(100*(1 - sai/ent)) : 0;
+      return kpi('Taxa de poupança (12 m)', tx + '%', `de cada R$ 100, sobram R$ ${tx}<br>entram ${BRL(ent)} por mês<br>saem ${BRL(sai)} por mês${b ? '<br>inclui os benefícios nos dois lados' : ''}`); })() +
+    (() => { const r = S.patrimonio.reserva, gv = gastoVida(), meta = 6*gv, falta = Math.max(0, meta - r);   // sem o emprego, os benefícios também param
       return `<div class="panel kpi"><div class="lbl">Reserva de emergência</div><div class="val num">${BRL(r)}</div>
         <div class="prog" title="Meta: 6 meses de gasto médio"><span style="width:${meta ? Math.min(100,100*r/meta) : 100}%;background:var(--in)"></span></div>
-        <div class="sub">cobre ${DEC(div(r, gtot))} de 6 meses<br>${falta ? `<span class="warn">faltam ${BRL(falta)}</span>` : '<span class="pos">meta atingida</span>'}${recv && falta ? `<br>com o que há a receber: ${DEC(div(r+recv, gtot))} meses` : ''}</div></div>`; })();
+        <div class="sub">cobre ${DEC(div(r, gv))} de 6 meses<br>${falta ? `<span class="warn">faltam ${BRL(falta)}</span>` : '<span class="pos">meta atingida</span>'}${recv && falta ? `<br>com o que há a receber: ${DEC(div(r+recv, gv))} meses` : ''}</div></div>`; })();
 }
 // renda e gasto "reais": médias típicas dos últimos 12 meses do log
 const rendaReal = () => avg(D.slice(-12).map(m=>m.iT));
 const gastoReal = () => avg(D.slice(-12).map(m=>m.oT));
+// benefícios (vales e auxílios da empresa) são pagos fora do Nubank: não aparecem nos meses, mas são renda e custo de vida
+const BEN = () => S.meta.beneficios_mensal || 0;
+// custo de vida para reserva e autonomia: gasto médio de 12 meses com extraordinários + benefícios (a mesma base em todas as abas)
+const gastoVida = () => avg(D.slice(-12).map(m=>m.o)) + BEN();
 function drawSplit() {
-  const renda = rendaReal(), gasto = gastoReal(), meta = S.meta.aporte_mensal || 0;
+  const ben = BEN(), renda = rendaReal() + ben, gasto = gastoReal(), meta = S.meta.aporte_mensal || 0;
   // aporte realizado: média dos aportes registrados nos mesmos 12 meses da renda e do gasto (a meta fica só como referência)
   const ult = new Set(D.slice(-12).map(m=>m.ym));
   const aporte = ult.size ? S.aportes.filter(a => ult.has(String(a.data).slice(0,7))).reduce((s,a)=>s+a.valor,0) / ult.size : 0;
   // Contas fixas pagas no cartão já estão dentro da fatura: o resto do gasto é o gasto típico menos as contas, não a fatura inteira.
   const csum = S.contas.reduce((s,c)=>s+c.valor,0), outros = Math.max(0, gasto - csum);
-  const rows = [['Contas fixas','var(--c-contas)',csum],['Outros gastos (12 m)','var(--c-fatura)',outros],['Aporte (média 12 m)','var(--c-aporte)',aporte]];
+  const rows = [['Contas fixas','var(--c-contas)',csum], ...(ben ? [['Pago com benefícios','var(--c-ben)',ben]] : []), ['Outros gastos (12 m)','var(--c-fatura)',outros],['Aporte (média 12 m)','var(--c-aporte)',aporte]];
   const sobra = renda - rows.reduce((s,x)=>s+x[2],0);
-  $('#split').innerHTML = `<div class="kpi" style="margin-bottom:.4rem;display:flex;align-items:baseline;gap:.5rem"><span class="lbl">Renda (média 12 m)</span><span class="val num" style="margin-left:auto">${BRL(renda)}</span></div><div id="sp"></div>
+  $('#split').innerHTML = `<div class="kpi" style="margin-bottom:.4rem;display:flex;align-items:baseline;gap:.5rem"><span class="lbl">Renda (média 12 m${ben ? ' + benefícios' : ''})</span><span class="val num" style="margin-left:auto">${BRL(renda)}</span></div><div id="sp"></div>
     <div style="display:flex;margin-top:.6rem;padding-top:.5rem;border-top:1px solid var(--line)"><span>Sobra</span><span class="num ${sobra<0?'neg':'pos'}" style="margin-left:auto;font-weight:600">${BRL(sobra)}</span></div>
-    <p class="muted" style="font-size:.8rem;margin:.4rem 0 0">Outros gastos = gasto típico (${BRL(gasto)}) menos as contas fixas.${csum > gasto ? ' <span class="warn">As contas fixas passam do gasto típico: alguma está alta.</span>' : ''}${meta ? ` Aporte registrado nos 12 meses; a meta é ${BRL(meta)} por mês.` : ''}</p>`;
+    <p class="muted" style="font-size:.8rem;margin:.4rem 0 0">Outros gastos = gasto típico (${BRL(gasto)}) menos as contas fixas.${csum > gasto ? ' <span class="warn">As contas fixas passam do gasto típico: alguma está alta.</span>' : ''}${ben ? ` Benefícios (vales e auxílios) entram na renda e saem como gasto pago fora do Nubank.` : ''}${meta ? ` Aporte registrado nos 12 meses; a meta é ${BRL(meta)} por mês.` : ''}</p>`;
   hbars($('#sp'), rows, renda);
 }
 function drawCum() { let acc = 0; const cum = D.map(m => acc += m.b); lines($('#ch-cum'), D.map(m=>m.ym), [cum], {colors:['var(--accent)'], xlabel: ym2s, zero:true}); }
@@ -1123,7 +1128,7 @@ function drawInvest() {
   const apAno = S.aportes.filter(a => a.data.startsWith(String(yr))).reduce((s,a)=>s+a.valor,0);
   const plan = S.meta.aporte_mensal || 0, planAte = plan * mNow, meta = plan * 12, gap = planAte - apAno;
   const prov12 = S.proventos.slice(-12), provMed = avg(prov12.map(p=>p.valor));
-  const gasto = avg(D.slice(-12).map(m=>m.o)), aut = div(total, gasto);
+  const gasto = gastoVida(), aut = div(total, gasto);
   $('#ikpis').innerHTML =
     kpi('Patrimônio', BRL(total), `investido: ${BRL(inv)}<br>reserva${rec?' + a receber':''}: ${BRL(S.patrimonio.reserva + rec)}${bens?`<br>bens fora da conta: ${BRL(bens)}`:''}`) +
     `<div class="panel kpi"><div class="lbl">Aportes em ${yr}</div><div class="val num">${BRL(apAno)}</div>
@@ -1154,7 +1159,7 @@ function drawInvest() {
   // 2) o resto vai para as classes abaixo do alvo, na proporção do que falta em R$ em cada uma; nada é vendido.
   const below = rows.filter(r => r.diff < -0.5).sort((a,b)=>a.diff-b.diff);
   const falta = r => r.obj/100*invB - r.vb;
-  const gTip = gastoReal(), metaRes = 6 * gTip;
+  const gTip = gastoVida(), metaRes = 6 * gTip;
   const ap = aporteProx ?? plan;
   const resGap = Math.max(0, metaRes - S.patrimonio.reserva - rec), toRes = Math.min(ap, Math.ceil(resGap/50)*50), resto = ap - toRes;
   const fTot = below.reduce((s,r)=>s+falta(r),0);
@@ -1262,15 +1267,16 @@ function proj(src) {
     const inf0 = 4.63, gReal = 0.02, prev = D.slice(-24, -12), cur = D.slice(-12);
     const dI = avg(cur.map(m=>m.iT)) - avg(prev.map(m=>m.iT)), dO = avg(cur.map(m=>m.oT)) - avg(prev.map(m=>m.oT));
     PROP_GASTO = prev.length && dI > 0 ? Math.min(1, Math.max(0, dO / dI)) : 0.5;
-    const pg0 = ((1+inf0/100)*(1+gReal) - 1)*100, goReal = PROP_GASTO * gReal * div(rendaReal(), gastoReal());
+    const pg0 = ((1+inf0/100)*(1+gReal) - 1)*100, goReal = PROP_GASTO * gReal * div(rendaReal() + BEN(), gastoReal() + BEN());
     const pgo0 = ((1+inf0/100)*(1+goReal) - 1)*100;
-    const ini = {p0: sal, pin: rendaReal(), pout: gastoReal(), pi: inf0, pg: +pg0.toFixed(2), pgo: +pgo0.toFixed(2)};
+    const ini = {p0: sal, pin: rendaReal() + BEN(), pout: gastoReal() + BEN(), pi: inf0, pg: +pg0.toFixed(2), pgo: +pgo0.toFixed(2)};
     $('#pj-padrao').textContent = `Aumentos padrão: renda = inflação + 2% ao ano (suposição: progressão de carreira, não medida). Gasto = inflação + a parte do aumento de renda que costuma virar gasto: no seu log, de cada R$ 1 a mais de renda, R$ ${DEC(PROP_GASTO,2)} virou gasto (últimos 12 meses contra os 12 anteriores${prev.length ? '' : '; sem 24 meses de log, usa 0,50'}).`;
     Object.entries(ini).forEach(([id,v]) => setRange(id, v)); projInit = true;
   }
   // campo de texto aceita qualquer valor e estende a barra se passar do limite
   if (src) { const rid = PJ.find(x => x[1] === src)[0], v = parseBR($('#'+src).value); if (isFinite(v)) setRange(rid, v); }
   PJ.forEach(([rid,nid,f]) => { if (nid !== src) $('#'+nid).value = f(pval(rid)); });
+  if (document.activeElement !== $('#nben')) $('#nben').value = BEN() ? NUM(BEN()) : '';
   const p0 = pval('p0'), inc = pval('pin'), g = pval('pg')/100, go = pval('pgo')/100, out = pval('pout'), r = pval('pr')/100, inf = pval('pi')/100, h = Math.max(1, Math.min(80, Math.round(pval('ph'))));
   // mês a mês, em valores nominais; renda sobe uma vez por ano (g), gasto também (go); depois desconta a inflação.
   // alvo de independência no ano k = gasto anual daquele ano ÷ 4%, em reais de hoje
@@ -1289,6 +1295,11 @@ function proj(src) {
     <b>Independência</b> <span class="muted">(${fixo ? BRL(base.alvo[0]) : `${BRL(base.alvo[0])} hoje, sobe com o padrão de vida`})</span>${ul(quando)}`;
 }
 PJ.forEach(([rid,nid]) => { $('#'+rid).oninput = () => { delete $('#'+rid).dataset.v; proj(); }; $('#'+nid).onchange = () => proj(nid); $('#'+nid).onkeydown = e => { if (e.key === 'Enter') proj(nid); }; });
+
+// benefícios: salvo em meta; refaz renda e gasto padrão das projeções
+$('#nben').onchange = () => { const raw = $('#nben').value.trim(), v = raw ? parseBR(raw) : 0;
+  if (!isFinite(v) || v < 0) { $('#nben').value = BEN() ? NUM(BEN()) : ''; return; }
+  projInit = false; change(`Benefícios por mês: ${BRL(v)}`, () => { if (v) S.meta.beneficios_mensal = v; else delete S.meta.beneficios_mensal; }); };
 
 // ================= diálogos =================
 function evRow(e = {}) {
@@ -1390,7 +1401,7 @@ function planImport(j) {
   Object.keys(j).filter(k=>!known.includes(k)).forEach(k => warns.push(`Seção desconhecida ignorada: "${k}".`));
   const arr = (k) => { if (j[k] == null) return []; if (!Array.isArray(j[k])) { errors.push(`"${k}" precisa ser uma lista.`); return []; } return j[k]; };
   if (j.meta != null) {
-    ['renda_liquida','aporte_mensal','nascimento'].forEach(k => { if (j.meta[k] == null) return; if (!isNum(j.meta[k])) errors.push(`meta.${k} precisa ser número.`);
+    ['renda_liquida','aporte_mensal','nascimento','beneficios_mensal'].forEach(k => { if (j.meta[k] == null) return; if (!isNum(j.meta[k]) || j.meta[k] < 0) errors.push(`meta.${k} precisa ser número ≥ 0.`);
       else if (j.meta[k] !== S.meta[k]) { add('Metas', k === 'nascimento' ? `${k}: ${S.meta[k] ?? '—'} → ${j.meta[k]}` : `${k}: ${BRL(S.meta[k])} → ${BRL(j.meta[k])}`); ops.push(() => S.meta[k] = j.meta[k]); } });
     if (j.meta.posicoes_em != null) { if (!isDate(j.meta.posicoes_em)) errors.push('meta.posicoes_em precisa ser "AAAA-MM-DD".');
       else if (j.meta.posicoes_em !== S.meta.posicoes_em) { add('Carteira', `posições conferidas até ${j.meta.posicoes_em.split('-').reverse().join('/')}`); ops.push(() => S.meta.posicoes_em = j.meta.posicoes_em); } }
