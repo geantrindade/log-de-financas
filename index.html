@@ -176,6 +176,13 @@ details.more[open] > summary::before { content: '▾ '; }
 .rv input[type=checkbox] { width: auto; margin: 0; }
 .rv label { white-space: nowrap; }
 
+/* diagnóstico */
+.st { display: inline-block; font-size: .68rem; font-weight: 650; text-transform: uppercase; letter-spacing: .04em; padding: .1rem .45rem; border-radius: 99px; border: 1px solid currentColor; white-space: nowrap; min-width: 4.8rem; text-align: center; }
+.st.bom { color: var(--in); } .st.atencao { color: var(--warn); } .st.alerta { color: var(--danger); }
+.diag li { align-items: flex-start; } .diag li > div { flex: 1; min-width: 0; }
+.dcons { margin: .2rem 0 0; padding-left: 1.2rem; font-size: .9rem; } .dcons li { margin: .5rem 0; }
+.lines li.sub { font-size: .78rem; color: var(--text-2); border-bottom: 0; padding-top: 0; display: block; }
+#dcortes input { width: 4.2rem; text-align: right; padding: .2rem .4rem; }
 @media (max-width: 900px) {
   .mini { grid-template-columns: minmax(0,1fr); }
   .numin { width: 6.2rem; }
@@ -204,6 +211,7 @@ details.more[open] > summary::before { content: '▾ '; }
     <button type="button" data-v="cartao">Cartão</button>
     <button type="button" data-v="invest">Investimentos</button>
     <button type="button" data-v="proj">Projeções</button>
+    <button type="button" data-v="diag">Diagnóstico</button>
   </nav>
   <span class="spacer"></span>
   <button type="button" class="save" id="save" title="Ver e desfazer alterações"><span class="dot"></span><span id="save-t">Salvo</span></button>
@@ -329,6 +337,7 @@ details.more[open] > summary::before { content: '▾ '; }
     <div class="phead"><h2>Contas recorrentes</h2><span class="spacer"></span><button type="button" class="btn small" id="b-conta">+ Conta</button></div>
     <table id="tcontas"></table>
     <p class="note">Contas anuais (IPVA, seguro, revisão) viram provisão mensal. Reembolsos abatem o custo.</p>
+    <p class="note" id="cdep" hidden></p>
   </div>
   <div class="panel"><h2>Por categoria</h2><div id="ch-cat"></div><div id="ctot" style="display:flex;align-items:baseline;margin-top:.8rem;padding-top:.6rem;border-top:1px solid var(--line)"></div></div>
 </section>
@@ -364,6 +373,25 @@ details.more[open] > summary::before { content: '▾ '; }
         <div id="onde"></div></div>
       <div class="panel"><h2>Fora da carteira</h2><div id="fora"></div></div>
     </div>
+  </div>
+</section>
+
+<!-- DIAGNÓSTICO: tudo calculado dos dados das outras abas -->
+<section id="v-diag" class="grid" hidden>
+  <div class="grid kpis" id="dkpis"></div>
+  <div class="grid two">
+    <div class="panel"><h2>Situação financeira</h2><ul class="lines diag" id="dsaude"></ul></div>
+    <div class="panel"><h2>Últimos 12 meses × 12 anteriores</h2><div class="tw"><table class="compact" id="dcomp"></table></div><p class="note" id="dcomp-note"></p></div>
+  </div>
+  <div class="grid two">
+    <div class="panel"><h2>Conselhos</h2><ol class="dcons" id="dcons"></ol><p class="note">Os conselhos mudam sozinhos conforme os meses, as contas, os aportes e a carteira mudam.</p></div>
+    <div class="panel"><h2>O que não aparece no extrato</h2><ul class="lines" id="docultos"></ul></div>
+  </div>
+  <div class="panel"><h2 id="dano-t">Próximo ano</h2><div class="tw"><table class="compact" id="dano"></table></div><p class="note" id="dano-note"></p></div>
+  <div class="grid two">
+    <div class="panel"><h2>Plano de cortes</h2><p class="note" style="margin:0 0 .5rem">Quanto você quer cortar de cada conta fixa, em %. Fica salvo e entra no cenário "com o plano de cortes".</p><div class="tw"><table class="compact" id="dcortes"></table></div></div>
+    <div class="panel" style="align-self:start"><h2>Anotações</h2><ul class="lines" id="dnotas"></ul>
+      <div style="display:flex;gap:.4rem;margin-top:.6rem"><input id="dnota-in" placeholder="Nova anotação" maxlength="300"><button type="button" class="btn small" id="dnota-add">Adicionar</button></div></div>
   </div>
 </section>
 
@@ -646,6 +674,7 @@ const BRL = v => (v < 0 ? '− ' : '') + 'R$ ' + Math.abs(Math.round(v || 0)).to
 const NUM = v => (v < 0 ? '−' : '') + Math.abs(Math.round(v || 0)).toLocaleString('pt-BR');
 const K = v => { const a = Math.abs(v), sg = v < 0 ? '−' : ''; return sg + (a >= 1e6 ? (a/1e6).toLocaleString('pt-BR',{maximumFractionDigits:1}) + ' mi' : a >= 1000 ? Math.round(a/1000) + 'k' : Math.round(a)); };
 const DEC = (v, d=1) => isFinite(v) ? v.toLocaleString('pt-BR', {minimumFractionDigits:d, maximumFractionDigits:d}) : '—';
+const PCT = v => DEC(v, v % 1 ? 1 : 0);   // porcentagem sem ',0' quando é inteira
 const div = (a, b) => b ? a / b : 0;
 const MN = ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
 const ym2s = ym => { const [y,m] = ym.split('-'); return MN[+m-1] + '/' + y.slice(2); };
@@ -1010,6 +1039,7 @@ function explain(m) {
   } else out.push('Sem meses anteriores para comparar.');
   const f = S.faturas.find(x=>x.mes===m.ym);
   if (f) { const fp = S.faturas.filter(x=>x.mes<m.ym).slice(-12); out.push(`Cartão: fatura de ${BRL(f.valor)}${fp.length ? ` (${cmp(f.valor, avg(fp.map(x=>x.valor)), 'média').replace(/^média /,'')})` : ''}; fora do cartão ${BRL(m.o - f.valor)}.`); }
+  if (m.reembolso) out.push(`As saídas já descontam ${BRL(m.reembolso)} de reembolsos (convênio médico, terceiros).`);
   const exS = (m.eventos||[]).filter(e=>e.tipo==='saida'), exE = (m.eventos||[]).filter(e=>e.tipo==='entrada');
   if (exS.length) out.push(`Saídas anotadas: ${exS.map(e=>esc(e.descricao) + (e.valor?` (${BRL(e.valor)})`:'')).join(', ')}.`);
   if (exE.length) out.push(`Entradas anotadas: ${exE.map(e=>esc(e.descricao) + (e.valor?` (${BRL(e.valor)})`:'')).join(', ')}.`);
@@ -1058,7 +1088,7 @@ function drawDetail() {
   $('#mdetail').innerHTML = `
     <div class="phead"><h3>${ym2s(m.ym)}</h3>${eraTag(m.fase)}<span class="spacer"></span><button type="button" class="btn small" id="b-edit">Editar</button></div>
     <div class="row2" style="margin:.6rem 0">
-      <div class="kpi"><div class="lbl">Saídas</div><div class="val num neg">${BRL(m.o)}</div><div class="sub">${pavg?`saídas típicas ${m.oT>pavg?'+':''}${Math.round(100*(m.oT/pavg-1))}% vs a média dos 12 meses anteriores`:''}</div></div>
+      <div class="kpi"><div class="lbl">Saídas</div><div class="val num neg">${BRL(m.o)}</div><div class="sub">${pavg?`saídas típicas ${m.oT>pavg?'+':''}${Math.round(100*(m.oT/pavg-1))}% vs a média dos 12 meses anteriores`:''}${m.reembolso ? `<br>já descontam ${BRL(m.reembolso)} de reembolsos` : ''}</div></div>
       <div class="kpi"><div class="lbl">Entradas</div><div class="val num pos">${BRL(m.i)}</div><div class="sub">saldo ${BRL(m.b)}</div></div>
     </div>
     ${(m.partes||[]).length ? `<h2 style="margin-top:.8rem">Composição das entradas</h2><ul class="lines">${m.partes.map(p=>`<li>${esc(p.descricao)}<span class="num">${BRL(p.valor)}</span></li>`).join('')}</ul>` : ''}
@@ -1084,6 +1114,8 @@ function drawContas() {
   $('#ctot').innerHTML = `<span>Total por mês</span><span class="num" style="margin-left:auto;font-size:1.3rem;font-weight:650">${BRL(csum)}</span>`;
   hbars($('#ch-cat'), cats.map(cat => [cat, colorOf(cat,cats), S.contas.filter(c=>c.categoria===cat).reduce((s,x)=>s+x.valor,0)]), csum);
   $('#cats').innerHTML = cats.map(c=>`<option value="${esc(c)}">`).join('');
+  const dep = depMensal(); $('#cdep').hidden = !dep;
+  $('#cdep').textContent = dep ? `Fora da lista: a depreciação dos bens custa uns ${BRL(dep)} por mês. Não sai da conta, mas é custo (veja Diagnóstico).` : '';
 }
 $('#tcontas').onclick = e => { const b = e.target.closest('[data-del]'); if (!b) return; const c = S.contas[+b.dataset.del]; change(`Conta “${c.nome}” removida`, () => S.contas.splice(+b.dataset.del, 1)); };
 
@@ -1114,6 +1146,10 @@ function drawCartao() {
 }
 
 // ================= investimentos =================
+// bem com depreciação: valor da compra (ou da última avaliação) menos d% ao ano desde a data
+const valorBem = b => { if (!b.depreciacao || !b.data) return b.valor; const [y, m] = b.data.split('-').map(Number), now = new Date();
+  const anos = Math.max(0, now.getFullYear() - y + (now.getMonth() + 1 - m) / 12); return b.valor * Math.pow(1 - b.depreciacao / 100, anos); };
+const depMensal = () => (S.patrimonio.bens || []).reduce((s, b) => s + (b.depreciacao && b.data ? valorBem(b) * b.depreciacao / 1200 : 0), 0);
 const valorPos = p => p.valor != null ? p.valor : p.qtd * p.pm * (1 + (p.variacao||0)/100) * (S.cambio[p.moeda] || 1) + (p.ajuste || 0);
 const custoPos = p => p.qtd != null ? p.qtd * p.pm * (S.cambio[p.moeda] || 1) : null;
 function latestSaldos() { return S.posicoes.map(p => ({ativo:p.ativo, classe:p.classe, saldo:valorPos(p)})); }
@@ -1124,7 +1160,7 @@ const POR = {'Stocks':'exterior: diversifica fora do Brasil', 'Renda fixa':'esta
 function drawInvest() {
   const now = new Date(), yr = now.getFullYear(), mNow = now.getMonth() + 1;
   const inv = S.posicoes.reduce((s,p)=>s+valorPos(p),0), rec = S.patrimonio.a_receber.reduce((s,x)=>s+x.valor,0);
-  const bens = (S.patrimonio.bens||[]).reduce((s,b)=>s+b.valor,0), total = inv + S.patrimonio.reserva + rec;
+  const bens = (S.patrimonio.bens||[]).reduce((s,b)=>s+valorBem(b),0), total = inv + S.patrimonio.reserva + rec;
   const apAno = S.aportes.filter(a => a.data.startsWith(String(yr))).reduce((s,a)=>s+a.valor,0);
   const plan = S.meta.aporte_mensal || 0, planAte = plan * mNow, meta = plan * 12, gap = planAte - apAno;
   const prov12 = S.proventos.slice(-12), provMed = avg(prov12.map(p=>p.valor));
@@ -1183,7 +1219,7 @@ function drawInvest() {
     <li class="muted" style="font-size:.82rem">${DEC(div(S.patrimonio.reserva, gasto))} de 6 meses${S.patrimonio.reserva < rm ? `<br>faltam ${BRL(rm - S.patrimonio.reserva)}` : ''}</li>
     ${S.patrimonio.a_receber.map(x => `<li>${esc(x.descricao)} <span class="muted">a receber</span><span class="num">${BRL(x.valor)}</span></li>`).join('')}
     ${(S.patrimonio.recebidos||[]).map(r => `<li class="pos" style="font-size:.82rem">✓ ${esc(r.descricao)}: ${BRL(r.valor)} em ${esc(String(r.data||'').split('-').reverse().join('/'))} → ${esc(r.destino)}</li>`).join('')}
-    ${(S.patrimonio.bens||[]).map(b => `<li>${esc(b.descricao)} <span class="muted">bem</span><span class="num">${BRL(b.valor)}</span></li>${b.obs?`<li class="muted" style="font-size:.78rem">${esc(b.obs)}</li>`:''}`).join('')}
+    ${(S.patrimonio.bens||[]).map(b => `<li>${esc(b.descricao)} <span class="muted">bem${b.depreciacao && b.data ? ', valor estimado' : ''}</span><span class="num">${BRL(valorBem(b))}</span></li>${b.depreciacao && b.data ? `<li class="sub">${BRL(b.valor)} em ${ym2s(b.data.slice(0,7))}, −${PCT(b.depreciacao)}% ao ano: perde uns ${BRL(valorBem(b)*b.depreciacao/1200)} por mês</li>` : ''}${b.obs?`<li class="muted" style="font-size:.78rem">${esc(b.obs)}</li>`:''}`).join('')}
   </ul>${rec ? '<button type="button" class="btn small" id="b-receb" style="margin-top:.6rem">Registrar recebimento</button>' : ''}
   <p class="note">Bens não entram no patrimônio investido nem nas projeções.</p>`;
   if ($('#b-receb')) $('#b-receb').onclick = openReceb;
@@ -1280,10 +1316,7 @@ function proj(src) {
   const p0 = pval('p0'), inc = pval('pin'), g = pval('pg')/100, go = pval('pgo')/100, out = pval('pout'), r = pval('pr')/100, inf = pval('pi')/100, h = Math.max(1, Math.min(80, Math.round(pval('ph'))));
   // mês a mês, em valores nominais; renda sobe uma vez por ano (g), gasto também (go); depois desconta a inflação.
   // alvo de independência no ano k = gasto anual daquele ano ÷ 4%, em reais de hoje
-  const run = (dIn, dOut, dr) => { const rm = Math.pow(Math.max(0, 1+r+dr), 1/12)-1; let p = p0; const s = [p], alvo = [out*(1+dOut)*12/0.04];
-    for (let k=1; k<=h*12; k++) { const y = Math.floor((k-1)/12); p = p*(1+rm) + inc*(1+dIn)*Math.pow(1+g, y) - out*(1+dOut)*Math.pow(1+go, y);
-      if (k%12===0) { const def = Math.pow(1+inf, k/12); s.push(p / def); alvo.push(out*(1+dOut)*Math.pow(1+go, k/12)*12/0.04 / def); } }
-    s.alvo = alvo; s.ind = s.findIndex((v,k) => k > 0 && v >= alvo[k]); return s; };
+  const run = (dIn, dOut, dr) => simular({p0, inc, out, g, go, r, inf, h}, dIn, dOut, dr);
   const base = run(0,0,0), oti = run(.05,-.05,.02), pes = run(-.1,.1,-.02);
   lines($('#ch-proj'), [...Array(h+1).keys()], [base, oti, pes], {colors:['var(--accent)','var(--in)','var(--warn)'], dash:[0,1,1], xlabel: k => k===0 ? 'hoje' : '+'+k+'a', zero:true, ref:{ys: base.alvo, label:'independência'}});
   const idade = S.meta.nascimento ? new Date().getFullYear() - S.meta.nascimento : null;
@@ -1300,6 +1333,135 @@ PJ.forEach(([rid,nid]) => { $('#'+rid).oninput = () => { delete $('#'+rid).datas
 $('#nben').onchange = () => { const raw = $('#nben').value.trim(), v = raw ? parseBR(raw) : 0;
   if (!isFinite(v) || v < 0) { $('#nben').value = BEN() ? NUM(BEN()) : ''; return; }
   projInit = false; change(`Benefícios por mês: ${BRL(v)}`, () => { if (v) S.meta.beneficios_mensal = v; else delete S.meta.beneficios_mensal; }); };
+
+// Patrimônio mês a mês, em valores nominais; renda e gasto sobem uma vez por ano (g, go); a série anual é em reais de hoje.
+// Alvo de independência no ano k = gasto anual daquele ano ÷ 4%, em reais de hoje. ind = primeiro ano em que o patrimônio passa do alvo (−1 se não passa).
+function simular({p0, inc, out, g, go, r, inf, h}, dIn = 0, dOut = 0, dr = 0) {
+  const rm = Math.pow(Math.max(0, 1+r+dr), 1/12)-1; let p = p0; const s = [p], alvo = [out*(1+dOut)*12/0.04];
+  for (let k=1; k<=h*12; k++) { const y = Math.floor((k-1)/12); p = p*(1+rm) + inc*(1+dIn)*Math.pow(1+g, y) - out*(1+dOut)*Math.pow(1+go, y);
+    if (k%12===0) { const def = Math.pow(1+inf, k/12); s.push(p / def); alvo.push(out*(1+dOut)*Math.pow(1+go, k/12)*12/0.04 / def); } }
+  s.alvo = alvo; s.ind = s.findIndex((v,k) => k > 0 && v >= alvo[k]); return s;
+}
+
+// ================= diagnóstico =================
+// Recalculado a cada render a partir dos meses, contas fixas, aportes, carteira, bens e metas; nada aqui é texto fixo sobre os dados.
+const ST = {bom: 'bom', atencao: 'atenção', alerta: 'alerta'};
+const nivel = (v, bom, aten, maiorMelhor = true) => maiorMelhor ? (v >= bom ? 'bom' : v >= aten ? 'atencao' : 'alerta') : (v <= bom ? 'bom' : v <= aten ? 'atencao' : 'alerta');
+const pctTxt = v => `${v > 0 ? '+' : ''}${Math.round(v)}%`;
+const chaveConta = c => `${c.categoria} › ${c.nome}`;
+function diagCalc() {
+  const l12 = D.slice(-12), p12 = D.slice(-24, -12), ben = BEN(), mean = (a, f) => a.length ? avg(a.map(f)) : 0;
+  const meses = a => new Set(a.map(m => m.ym));
+  const apDe = a => { const ms = meses(a); return a.length ? S.aportes.filter(x => ms.has(String(x.data).slice(0, 7))).reduce((t, x) => t + x.valor, 0) / a.length : 0; };
+  const fatDe = a => { const ms = meses(a), fs = S.faturas.filter(f => ms.has(f.mes)); return fs.length ? avg(fs.map(f => f.valor)) : 0; };
+  const c = {ben, n12: l12.length, np: p12.length,
+    renda: mean(l12, m => m.iT), gasto: mean(l12, m => m.oT), rendaTot: mean(l12, m => m.i), gastoTot: mean(l12, m => m.o),
+    rendaAnt: mean(p12, m => m.iT), gastoAnt: mean(p12, m => m.oT), g6: mean(D.slice(-6), m => m.oT), g3: mean(D.slice(-3), m => m.oT),
+    aporte: apDe(l12), aporteAnt: apDe(p12), fat: fatDe(l12), fatAnt: fatDe(p12),
+    meta: S.meta.aporte_mensal || 0, vida: gastoVida(), dep: depMensal(), reemb: l12.reduce((s, m) => s + (m.reembolso || 0), 0)};
+  c.tx = c.rendaTot + ben ? 100 * (1 - (c.gastoTot + ben) / (c.rendaTot + ben)) : 0;
+  const inv = S.posicoes.reduce((s, p) => s + valorPos(p), 0);
+  c.rec = S.patrimonio.a_receber.reduce((s, x) => s + x.valor, 0); c.patr = inv + S.patrimonio.reserva + c.rec;
+  c.resM = div(S.patrimonio.reserva, c.vida); c.resRecM = div(S.patrimonio.reserva + c.rec, c.vida); c.autM = div(c.patr, c.vida);
+  c.faltaRes = Math.max(0, 6 * c.vida - S.patrimonio.reserva);
+  c.pr = c.np >= 6 && c.renda > c.rendaAnt && c.rendaAnt > 0 ? (c.gasto - c.gastoAnt) / (c.renda - c.rendaAnt) : null;
+  c.t3 = c.gasto ? 100 * (c.g3 / c.gasto - 1) : 0;
+  const by = {}; S.posicoes.forEach(p => by[p.classe] = (by[p.classe] || 0) + valorPos(p));
+  c.classes = [...new Set(S.classes.map(x => x.nome).concat(Object.keys(by)))].map(n => ({n, pct: inv ? 100 * (by[n] || 0) / inv : 0, obj: objOf(n)}))
+    .filter(x => x.obj || x.pct).map(x => ({...x, diff: x.pct - x.obj}));
+  c.temAlvo = S.classes.some(x => x.objetivo);
+  const cortes = S.meta.cortes || {};
+  c.contas = S.contas.map(x => ({...x, k: chaveConta(x), corte: cortes[chaveConta(x)] || 0})).sort((a, b) => b.valor - a.valor);
+  c.economia = c.contas.reduce((s, x) => s + x.valor * x.corte / 100, 0);
+  return c;
+}
+function drawDiag() {
+  const c = diagCalc(), ben = c.ben, ano = new Date().getFullYear() + 1;
+  const P = {p0: pval('p0'), g: pval('pg')/100, go: pval('pgo')/100, r: pval('pr')/100, inf: pval('pi')/100, h: Math.max(1, Math.min(80, Math.round(pval('ph'))))};
+  const vida = c.gasto + ben;
+  $('#dkpis').innerHTML =
+    kpi('Custo de vida (12 m)', BRL(vida), `gasto típico ${BRL(c.gasto)}${ben ? ` + benefícios ${BRL(ben)}` : ''}${c.dep ? `<br>+ depreciação de bens: uns ${BRL(c.dep)}` : ''}`) +
+    kpi('Taxa de poupança (12 m)', Math.round(c.tx) + '%', `de cada R$ 100 que entram, ficam R$ ${Math.max(0, Math.round(c.tx))}`, c.tx < 0 ? 'neg' : 'pos') +
+    kpi('Reserva de emergência', `${DEC(c.resM)} meses`, `meta: 6 meses${c.faltaRes ? `<br><span class="warn">faltam ${BRL(c.faltaRes)}</span>` : ''}${c.rec ? `<br>com o que há a receber: ${DEC(c.resRecM)} meses` : ''}`) +
+    kpi('Aporte (média 12 m)', BRL(c.aporte), c.meta ? `${Math.round(100 * div(c.aporte, c.meta))}% da meta de ${BRL(c.meta)}` : `${Math.round(100 * div(c.aporte, c.renda + ben))}% da renda`);
+
+  // situação financeira: indicadores com selo bom / atenção / alerta
+  const I = [], top = c.classes.slice().sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff))[0], abaixo = c.classes.filter(x => x.diff < -2).sort((a, b) => a.diff - b.diff);
+  I.push({n: 'Poupança', v: Math.round(c.tx) + '%', st: nivel(c.tx, 30, 15), t: `De cada R$ 100 que entram, R$ ${Math.max(0, Math.round(c.tx))} não viram gasto. Acima de 30% é folgado; abaixo de 15%, apertado.`});
+  I.push({n: 'Reserva de emergência', v: `${DEC(c.resM)} meses`, st: nivel(c.resM, 6, 3), t: `Custo de vida de ${BRL(c.vida)} por mês${ben ? ' (com os benefícios, que param junto com o emprego)' : ''}. ${c.faltaRes ? `Faltam ${BRL(c.faltaRes)} para 6 meses.` : 'Meta de 6 meses atingida.'}${c.rec ? ` Contando o que há a receber: ${DEC(c.resRecM)} meses.` : ''}`});
+  if (c.np >= 6 && c.rendaAnt > 0 && c.gastoAnt > 0)
+    I.push({n: 'Gasto × renda', v: c.pr != null ? `R$ ${DEC(Math.max(0, c.pr), 2)}` : pctTxt(100 * (c.gasto / c.gastoAnt - 1)), st: c.pr != null ? nivel(c.pr, 0.5, 0.8, false) : (c.gasto > c.gastoAnt ? 'alerta' : 'bom'),
+      t: `Contra os 12 meses anteriores: renda típica ${pctTxt(100 * (c.renda / c.rendaAnt - 1))}, gasto típico ${pctTxt(100 * (c.gasto / c.gastoAnt - 1))}.${c.pr != null ? ` De cada R$ 1 a mais de renda, R$ ${DEC(Math.max(0, c.pr), 2)} virou gasto.` : ''}`});
+  if (c.n12 >= 6) I.push({n: 'Tendência do gasto', v: pctTxt(c.t3), st: nivel(c.t3, 5, 15, false), t: `Gasto típico dos últimos 3 meses: ${BRL(c.g3)} por mês; dos últimos 6: ${BRL(c.g6)}; média de 12: ${BRL(c.gasto)}.`});
+  if (c.meta || c.aporte) { const pm = c.meta ? 100 * c.aporte / c.meta : null;
+    I.push({n: 'Aporte', v: pm != null ? Math.round(pm) + '%' : BRL(c.aporte), st: pm != null ? nivel(pm, 95, 75) : 'bom', t: `Média de ${BRL(c.aporte)} por mês nos últimos 12 meses${c.meta ? `, contra a meta de ${BRL(c.meta)}` : ''}${c.aporteAnt ? `; nos 12 anteriores, ${BRL(c.aporteAnt)}` : ''}.`}); }
+  if (c.temAlvo && top) I.push({n: 'Carteira × alvos', v: `${top.diff > 0 ? '+' : ''}${DEC(top.diff)} pp`, st: nivel(Math.abs(top.diff), 5, 15, false),
+    t: `${esc(top.n)}: ${DEC(top.pct)}% da carteira (alvo ${top.obj}%).${abaixo.length ? ` Abaixo do alvo: ${abaixo.map(x => `${esc(x.n)} (${DEC(x.pct)}% de ${x.obj}%)`).join(', ')}.` : ''}`});
+  I.push({n: 'Autonomia', v: `${DEC(c.autM / 12)} anos`, st: nivel(c.autM, 24, 6), t: `Investimentos, reserva e o que há a receber pagam ${Math.round(c.autM)} meses do custo de vida.`});
+  $('#dsaude').innerHTML = I.map(x => `<li><span class="st ${x.st}">${ST[x.st]}</span><div><b>${x.n}</b><div class="muted" style="font-size:.82rem">${x.t}</div></div><span class="num">${x.v}</span></li>`).join('');
+
+  // 12 meses × 12 anteriores (só a conta, sem benefícios)
+  const lin = (n, a, b, menorMelhor = false) => { const d = c.np && a > 0 ? 100 * (b / a - 1) : null, cls = d == null || Math.abs(d) < 0.5 ? '' : (d > 0) !== menorMelhor ? 'pos' : 'neg';
+    return `<tr><td>${n}</td><td class="r num">${c.np ? BRL(a) : '—'}</td><td class="r num">${BRL(b)}</td><td class="r num ${cls}">${d != null ? pctTxt(d) : ''}</td></tr>`; };
+  $('#dcomp').innerHTML = `<thead><tr><th></th><th class="r">12 anteriores</th><th class="r">Últimos 12</th><th class="r">Variação</th></tr></thead><tbody>` +
+    lin('Renda típica', c.rendaAnt, c.renda) + lin('Gasto típico', c.gastoAnt, c.gasto, true) + lin('Saldo típico', c.rendaAnt - c.gastoAnt, c.renda - c.gasto) +
+    lin('Fatura média', c.fatAnt, c.fat, true) + lin('Aporte médio', c.aporteAnt, c.aporte) + '</tbody>';
+  $('#dcomp-note').textContent = `Médias por mês, só da conta (sem benefícios).${c.np && c.np < 12 ? ` Antes dos últimos 12 meses há só ${c.np} meses no log.` : ''}${!c.np ? ' Ainda não há 12 meses anteriores para comparar.' : ''}`;
+
+  // próximo ano e longo prazo: premissas de rendimento, inflação, aumentos e horizonte vêm da aba Projeções
+  const inc = c.renda + ben, hh = Math.max(P.h, 50);
+  const cen = [['Sem mudar nada', vida, P.go], ['Se a alta recente continuar', c.g6 + ben, P.inf]];
+  if (c.economia) cen.push(['Com o plano de cortes', vida - c.economia, P.go]);
+  const rows = cen.map(([n, o, go]) => { const sim = simular({...P, inc, out: o, h: hh}), o1 = o * (1 + go);
+    return {n, o1, var: 100 * (o1 / vida - 1), junta: 12 * (inc * (1 + P.g) - o1), pat: sim[P.h], ind: sim.ind}; });
+  const indT = x => x.ind > 0 ? `${x.ind} anos` : `mais de ${hh}`;
+  $('#dano-t').textContent = `${ano} e longo prazo`;
+  $('#dano').innerHTML = `<thead><tr><th>Cenário</th><th class="r">Custo de vida/mês em ${ano}</th><th class="r">vs hoje</th><th class="r">Junta em ${ano}</th><th class="r">Patrimônio em ${P.h} ${P.h > 1 ? 'anos' : 'ano'}</th><th class="r">Independência</th></tr></thead><tbody>` +
+    rows.map(x => `<tr><td>${x.n}</td><td class="r num">${BRL(x.o1)}</td><td class="r num ${x.var > 0 ? 'neg' : 'pos'}">${pctTxt(x.var)}</td><td class="r num">${BRL(x.junta)}</td><td class="r num">${BRL(x.pat)}</td><td class="r num">${indT(x)}</td></tr>`).join('') + '</tbody>';
+  $('#dano-note').textContent = `Renda de ${BRL(inc * (1 + P.g))} por mês em ${ano} (${pctTxt(100 * P.g)}). Rendimento, inflação, aumentos e horizonte vêm da aba Projeções; patrimônio em reais de hoje. "Junta" é renda menos custo de vida, sem contar rendimentos.`;
+
+  // o que não aparece no extrato
+  const O = [];
+  if (ben) O.push(`<li>Benefícios da empresa<span class="num">${BRL(ben)}/mês</span></li><li class="sub">Entram na renda e no gasto: custo de vida, reserva, poupança e projeções. Os meses mostram só a conta.</li>`);
+  if (c.reemb) O.push(`<li>Reembolsos já descontados das saídas (12 meses)<span class="num">${BRL(c.reemb)}</span></li><li class="sub">O gasto de cada mês já vem líquido do que volta do convênio médico e de terceiros, mesmo quando o dinheiro cai em outro banco.</li>`);
+  (S.patrimonio.bens || []).filter(b => b.depreciacao && b.data).forEach(b => O.push(`<li>${esc(b.descricao)}: vale uns ${BRL(valorBem(b))} hoje<span class="num neg">−${BRL(valorBem(b) * b.depreciacao / 1200)}/mês</span></li><li class="sub">${BRL(b.valor)} em ${ym2s(b.data.slice(0, 7))}, −${PCT(b.depreciacao)}% ao ano. Não sai da conta, mas é custo: com ele, o custo de vida real é ${BRL(vida + c.dep)}. Atualize o valor (FIPE) uma vez por ano.</li>`));
+  if (S.meses.some(m => (m.eventos || []).some(e => /13|f[ée]rias/i.test(e.descricao)))) O.push(`<li>Décimo terceiro e férias</li><li class="sub">Contam como entrada típica: na média de 12 meses viram 1/12 por mês. O mês em que caem fica acima do normal.</li>`);
+  $('#docultos').innerHTML = O.join('') || '<li class="muted">Nada fora da conta registrado (benefícios, reembolsos, depreciação).</li>';
+
+  // conselhos, do mais urgente ao mais geral
+  const A = [];
+  if (c.faltaRes) A.push(`<b>Complete a reserva.</b> Faltam ${BRL(c.faltaRes)} para 6 meses de custo de vida${c.aporte ? `; com o aporte médio de ${BRL(c.aporte)}, são ${Math.ceil(c.faltaRes / c.aporte)} ${Math.ceil(c.faltaRes / c.aporte) === 1 ? 'mês' : 'meses'} se tudo for para lá` : ''}. O "Onde aportar" já manda a diferença para a reserva primeiro.`);
+  if (c.pr != null && c.pr > 0.5) A.push(`<b>Segure o gasto de ${ano}.</b> De cada R$ 1 a mais de renda, R$ ${DEC(c.pr, 2)} virou gasto. Um teto de ${BRL(c.gasto * (1 + P.inf))} por mês (a média de 12 meses mais a inflação) mantém o padrão de vida e deixa o próximo aumento para o aporte.`);
+  if (c.n12 >= 6 && c.t3 > 5) A.push(`<b>O gasto recente subiu.</b> Os últimos 3 meses ficaram ${pctTxt(c.t3)} acima da média de 12. As maiores contas fixas estão no plano de cortes.`);
+  if (c.temAlvo && top && top.diff > 10 && abaixo.length) A.push(`<b>Reequilibre com os aportes, sem vender.</b> ${esc(top.n)} está ${DEC(top.diff)} pp acima do alvo; mande os próximos aportes para ${abaixo.map(x => esc(x.n)).join(', ')} até chegar perto dos alvos.`);
+  if (c.meta && c.aporte < 0.95 * c.meta) A.push(`<b>Aporte abaixo da meta.</b> A média é ${BRL(c.aporte)}, ${Math.round(100 * c.aporte / c.meta)}% da meta de ${BRL(c.meta)}.`);
+  if (c.economia) { const b = rows[0], k = rows[rows.length - 1], ganho = k.pat - b.pat, antes = b.ind > 0 && k.ind > 0 ? b.ind - k.ind : null;
+    A.push(`<b>Plano de cortes:</b> ${BRL(c.economia)} por mês, ${BRL(12 * c.economia)} por ano. Em ${P.h} anos, o patrimônio fica ${BRL(ganho)} maior${antes ? ` e a independência chega ${antes} ${antes === 1 ? 'ano' : 'anos'} antes` : ''}.`); }
+  else A.push('<b>Monte um plano de cortes</b> na tabela abaixo para ver quanto ele adianta o patrimônio e a independência.');
+  if (c.dep) A.push(`<b>Atualize o valor dos bens uma vez por ano</b> (tabela FIPE, no caso de veículos). Eles perdem uns ${BRL(12 * c.dep)} por ano, que não aparecem no extrato.`);
+  if (c.tx >= 15) A.push('<b>Regra dos aumentos:</b> de cada aumento de salário, no máximo metade vira gasto novo; o resto vai para o aporte.');
+  $('#dcons').innerHTML = A.map(x => `<li>${x}</li>`).join('');
+
+  // plano de cortes
+  const sum = c.contas.reduce((s, x) => s + x.valor, 0);
+  $('#dcortes').innerHTML = `<thead><tr><th>Conta fixa</th><th class="r">Hoje</th><th class="r">Corte</th><th class="r">Economia/mês</th></tr></thead><tbody>` +
+    c.contas.map(x => `<tr><td>${esc(x.nome)} <span class="muted" style="font-size:.76rem">${esc(x.categoria)}</span></td><td class="r num">${BRL(x.valor)}</td><td class="r num"><input data-corte="${esc(x.k)}" value="${x.corte || ''}" placeholder="0" inputmode="decimal" aria-label="Corte em ${esc(x.nome)}, %"> %</td><td class="r num ${x.corte ? 'pos' : 'muted'}">${x.corte ? BRL(x.valor * x.corte / 100) : '—'}</td></tr>`).join('') +
+    `</tbody><tfoot><tr><td><b>Total</b></td><td class="r num">${BRL(sum)}</td><td class="r num">${sum ? Math.round(100 * c.economia / sum) : 0}%</td><td class="r num pos"><b>${BRL(c.economia)}</b></td></tr>
+    <tr><td colspan="4" class="muted" style="font-size:.8rem">${c.economia ? `${BRL(12 * c.economia)} por ano, ${Math.round(100 * div(c.economia, vida))}% do custo de vida.` : 'Nenhum corte definido.'}</td></tr></tfoot>`;
+
+  // anotações
+  const ns = S.meta.anotacoes || [];
+  $('#dnotas').innerHTML = ns.length ? ns.map((t, i) => `<li>${esc(t)}<button type="button" class="btn x" style="margin-left:auto" data-dnota="${i}" title="Remover">×</button></li>`).join('') : '<li class="muted">Nenhuma anotação.</li>';
+}
+$('#dcortes').addEventListener('change', e => { const k = e.target.dataset.corte; if (k == null) return; const raw = e.target.value.trim(), v = raw ? parseBR(raw) : 0;
+  if (!isFinite(v) || v < 0 || v > 100) { drawDiag(); return; }
+  if (v === ((S.meta.cortes || {})[k] || 0)) return;
+  change(`Corte em ${k}: ${PCT(v)}%`, () => { const o = S.meta.cortes = S.meta.cortes || {}; if (v) o[k] = v; else delete o[k]; if (!Object.keys(o).length) delete S.meta.cortes; }); });
+$('#dnotas').onclick = e => { const b = e.target.closest('[data-dnota]'); if (!b) return; const i = +b.dataset.dnota;
+  change('Anotação removida', () => { S.meta.anotacoes.splice(i, 1); if (!S.meta.anotacoes.length) delete S.meta.anotacoes; }); };
+$('#dnota-add').onclick = () => { const t = $('#dnota-in').value.trim(); if (!t) return; $('#dnota-in').value = '';
+  change('Anotação adicionada', () => { (S.meta.anotacoes = S.meta.anotacoes || []).push(t); }); };
+$('#dnota-in').onkeydown = e => { if (e.key === 'Enter') $('#dnota-add').click(); };
 
 // ================= diálogos =================
 function evRow(e = {}) {
@@ -1385,7 +1547,7 @@ function planImport(j) {
   const add = (sec, txt) => (pv[sec] = pv[sec] || []).push(txt);
   if (!j || typeof j !== 'object' || Array.isArray(j)) return {errors:['O conteúdo precisa ser um objeto JSON.'], warnings: [], ops: [], preview: {}};
   if (j.versao !== 1) errors.push('Campo "versao" precisa ser 1.');
-  const known = ['versao','_comentario','meta','fases','meses','faturas','contas','aportes','posicoes','classes','proventos','cambio','patrimonio','importados','regras','aportes_periodo','aportes_periodos','faturas_substituir'];
+  const known = ['versao','_comentario','meta','fases','meses','faturas','contas','aportes','posicoes','classes','proventos','cambio','patrimonio','importados','regras','regras_incluir','aportes_periodo','aportes_periodos','faturas_substituir'];
   // a mesma chave duas vezes no arquivo aplicaria duas vezes (ou removeria o item errado)
   const dup = (k, chave) => { if (!Array.isArray(j[k])) return; const vistos = new Set();
     j[k].forEach((x, i) => { const c = chave(x); if (c == null) return; if (vistos.has(c)) errors.push(`${k}[${i}] repete outro item da mesma lista (${c}).`); vistos.add(c); }); };
@@ -1398,11 +1560,29 @@ function planImport(j) {
     if (typeof rg !== 'object' || !['pagamento','compras'].includes(rg.fatura) || !Array.isArray(rg.contrapartes) || rg.contrapartes.some(c => !c?.padrao || !c.tipo)) errors.push('"regras" precisa de fatura ("pagamento" ou "compras") e contrapartes com padrao e tipo.');
     else if (JSON.stringify(rg) !== JSON.stringify(S.regras || null)) { add('Regras do leitor de PDF', `fatura no mês ${rg.fatura === 'compras' ? 'das compras' : 'do pagamento'}; ${rg.contrapartes.length} ${rg.contrapartes.length===1?'regra':'regras'} de classificação`); ops.push(() => S.regras = JSON.parse(JSON.stringify(rg)));
       if (rg.fatura === 'pagamento' && (S.regras || {}).fatura === 'compras') warns.push('As regras voltam a contar a fatura no mês do pagamento. Os meses antigos já foram ajustados para o mês das compras; a próxima importação de PDFs ajustaria de novo. Só aplique se for de propósito.'); } }
+  // regras_incluir: acrescenta ou troca regras do leitor (mesmo padrão e sentido) sem reescrever as outras
+  if (j.regras_incluir != null) { const ri = j.regras_incluir;
+    const okR = c => isStr(c?.padrao) && isStr(c.tipo) && (c.sentido == null || ['in','out'].includes(c.sentido)) && (c.sentido ? LeitorPDF.TIPOS_DO[c.sentido] : LeitorPDF.TIPOS_DO.in.concat(LeitorPDF.TIPOS_DO.out)).includes(c.tipo)
+      && (c.reembolso == null || (isNum(c.reembolso) && c.reembolso > 0 && c.reembolso <= 1)) && (c.reembolso_fixo == null || (isNum(c.reembolso_fixo) && c.reembolso_fixo > 0))
+      && (c.classe == null || isStr(c.classe)) && (c.ativo == null || isStr(c.ativo));
+    if (!Array.isArray(ri) || ri.some(c => !okR(c))) errors.push('"regras_incluir" precisa ser uma lista de {padrao, tipo, sentido?}; reembolso entre 0 e 1 e reembolso_fixo maior que 0.');
+    else ri.forEach(c => { const r = {padrao: LeitorPDF._norm(c.padrao), tipo: c.tipo};
+      ['sentido','classe','ativo','cripto','reembolso','reembolso_fixo'].forEach(k => { if (c[k] != null) r[k] = c[k]; });
+      add('Regras do leitor de PDF', `regra "${r.padrao}"${r.sentido ? ` (${r.sentido === 'out' ? 'saída' : 'entrada'})` : ''}: ${r.tipo}${r.reembolso ? `, volta ${PCT(100 * r.reembolso)}% de cada pagamento` : ''}${r.reembolso_fixo ? `, volta ${BRL(r.reembolso_fixo)} de cada pagamento` : ''}`);
+      ops.push(() => { const rg = S.regras || (S.regras = JSON.parse(JSON.stringify(LeitorPDF.REGRAS_PADRAO)));
+        rg.contrapartes = (rg.contrapartes || []).filter(x => !(LeitorPDF._norm(x.padrao) === r.padrao && (x.sentido || null) === (r.sentido || null))).concat(r); }); }); }
   Object.keys(j).filter(k=>!known.includes(k)).forEach(k => warns.push(`Seção desconhecida ignorada: "${k}".`));
   const arr = (k) => { if (j[k] == null) return []; if (!Array.isArray(j[k])) { errors.push(`"${k}" precisa ser uma lista.`); return []; } return j[k]; };
   if (j.meta != null) {
     ['renda_liquida','aporte_mensal','nascimento','beneficios_mensal'].forEach(k => { if (j.meta[k] == null) return; if (!isNum(j.meta[k]) || j.meta[k] < 0) errors.push(`meta.${k} precisa ser número ≥ 0.`);
       else if (j.meta[k] !== S.meta[k]) { add('Metas', k === 'nascimento' ? `${k}: ${S.meta[k] ?? '—'} → ${j.meta[k]}` : `${k}: ${BRL(S.meta[k])} → ${BRL(j.meta[k])}`); ops.push(() => S.meta[k] = j.meta[k]); } });
+    if (j.meta.cortes != null) { const cs = j.meta.cortes;
+      if (typeof cs !== 'object' || Array.isArray(cs) || Object.values(cs).some(v => !isNum(v) || v < 0 || v > 100)) errors.push('meta.cortes precisa ser {"categoria › conta": % de 0 a 100}.');
+      else Object.entries(cs).forEach(([k, v]) => { const old = (S.meta.cortes || {})[k] || 0; if (old === v) return; add('Plano de cortes', `${k}: ${PCT(old)}% → ${PCT(v)}%`);
+        ops.push(() => { const o = S.meta.cortes = S.meta.cortes || {}; if (v) o[k] = v; else delete o[k]; if (!Object.keys(o).length) delete S.meta.cortes; }); }); }
+    if (j.meta.anotacoes != null) { const an = j.meta.anotacoes;
+      if (!Array.isArray(an) || an.some(t => !isStr(t))) errors.push('meta.anotacoes precisa ser uma lista de textos.');
+      else an.filter((t, i) => an.indexOf(t) === i && !(S.meta.anotacoes || []).includes(t)).forEach(t => { add('Anotações', t); ops.push(() => (S.meta.anotacoes = S.meta.anotacoes || []).push(t)); }); }
     if (j.meta.posicoes_em != null) { if (!isDate(j.meta.posicoes_em)) errors.push('meta.posicoes_em precisa ser "AAAA-MM-DD".');
       else if (j.meta.posicoes_em !== S.meta.posicoes_em) { add('Carteira', `posições conferidas até ${j.meta.posicoes_em.split('-').reverse().join('/')}`); ops.push(() => S.meta.posicoes_em = j.meta.posicoes_em); } }
   }
@@ -1418,13 +1598,14 @@ function planImport(j) {
     for (const k of ['saidas','entradas']) if (m[k] != null && !(isNum(m[k]) && m[k] >= 0)) { errors.push(`${at}.${k} precisa ser número ≥ 0.`); return; }
     if (m.fase != null && !isStr(m.fase)) { errors.push(`${at}.fase precisa ser um texto.`); return; }
     if (m.marco != null && typeof m.marco !== 'string') { errors.push(`${at}.marco precisa ser um texto.`); return; }
+    if (m.reembolso != null && !(isNum(m.reembolso) && m.reembolso >= 0)) { errors.push(`${at}.reembolso precisa ser número ≥ 0.`); return; }
     if (m.eventos != null && (!Array.isArray(m.eventos) || m.eventos.some(e => !['saida','entrada','nota'].includes(e?.tipo) || !isStr(e.descricao) || (e.valor != null && !isNum(e.valor))))) { errors.push(`${at}.eventos: cada item precisa de tipo (saida, entrada ou nota), descricao e valor numérico opcional.`); return; }
     if (m.partes != null && (!Array.isArray(m.partes) || m.partes.some(p => !isStr(p?.descricao) || !isNum(p.valor)))) { errors.push(`${at}.partes: cada item precisa de descricao e valor.`); return; }
     const old = S.meses.find(x=>x.mes===m.mes);
     if (!old) {
       if (m.saidas == null || m.entradas == null) { errors.push(`${at}: mês novo precisa de saidas e entradas.`); return; }
       add('Meses', `${ym2s(m.mes)}: novo (saídas ${BRL(m.saidas)}, entradas ${BRL(m.entradas)}${m.eventos?.length?`, ${m.eventos.length} eventos`:''})`);
-      ops.push(() => S.meses.push({mes:m.mes, saidas:m.saidas, entradas:m.entradas, fase:m.fase || ultimaFase(), marco:m.marco || undefined, eventos:m.eventos||[], partes:m.partes||[]}));
+      ops.push(() => S.meses.push({mes:m.mes, saidas:m.saidas, entradas:m.entradas, fase:m.fase || ultimaFase(), marco:m.marco || undefined, eventos:m.eventos||[], partes:m.partes||[], ...(m.reembolso ? {reembolso:m.reembolso} : {})}));
     } else {
       const ch = [];
       ['saidas','entradas'].forEach(k => { if (m[k] != null && m[k] !== old[k]) ch.push(`${k} ${BRL(old[k])} → ${BRL(m[k])}`); });
@@ -1432,9 +1613,10 @@ function planImport(j) {
       const same = (a,b) => JSON.stringify(a||[]) === JSON.stringify(b||[]);
       if (m.eventos && !same(m.eventos, old.eventos)) ch.push(`eventos substituídos (${(old.eventos||[]).length} → ${m.eventos.length})`);
       if (m.partes && !same(m.partes, old.partes)) ch.push(`partes substituídas (${(old.partes||[]).length} → ${m.partes.length})`);
+      if (m.reembolso != null && m.reembolso !== (old.reembolso || 0)) ch.push(`reembolsos descontados ${BRL(old.reembolso || 0)} → ${BRL(m.reembolso)}`);
       if (!ch.length) return;
       add('Meses', `${ym2s(m.mes)}: ${ch.join('; ')}`);
-      ops.push(() => { ['saidas','entradas','fase','eventos','partes'].forEach(k => { if (m[k] != null) old[k] = m[k]; }); if (m.marco !== undefined) old.marco = m.marco || undefined; });
+      ops.push(() => { ['saidas','entradas','fase','eventos','partes'].forEach(k => { if (m[k] != null) old[k] = m[k]; }); if (m.reembolso != null) { if (m.reembolso) old.reembolso = m.reembolso; else delete old.reembolso; } if (m.marco !== undefined) old.marco = m.marco || undefined; });
     }
   });
   if (j.faturas_substituir && Array.isArray(j.faturas)) { const novas = new Set(j.faturas.map(f => f?.mes));
@@ -1509,13 +1691,14 @@ function planImport(j) {
         add('Patrimônio', `a receber "${x.descricao}": ${old ? BRL(old.valor) + ' → ' : ''}${BRL(x.valor)}${x.valor===0?' (quitado, será removido)':''}`);
         ops.push(() => { const ar = S.patrimonio.a_receber; if (x.valor === 0) tira(ar, old);
           else if (old) Object.assign(old, {valor:x.valor, ...(x.previsao?{previsao:x.previsao}:{})}); else ar.push({descricao:x.descricao, valor:x.valor, ...(x.previsao?{previsao:x.previsao}:{})}); }); }); }
-    if (p.bens != null) { if (!Array.isArray(p.bens) || p.bens.some(x => !isStr(x?.descricao) || !isNum(x.valor) || (x.data != null && !/^\d{4}-\d{2}(-\d{2})?$/.test(x.data)) || (x.obs != null && typeof x.obs !== 'string'))) errors.push('patrimonio.bens: cada item precisa de descricao e valor.');
+    if (p.bens != null) { if (!Array.isArray(p.bens) || p.bens.some(x => !isStr(x?.descricao) || !isNum(x.valor) || (x.data != null && !/^\d{4}-\d{2}(-\d{2})?$/.test(x.data)) || (x.obs != null && typeof x.obs !== 'string') || (x.depreciacao != null && !(isNum(x.depreciacao) && x.depreciacao >= 0 && x.depreciacao < 100)))) errors.push('patrimonio.bens: cada item precisa de descricao e valor (depreciacao em % ao ano, de 0 a 100).');
       else p.bens.forEach(x => { const old = S.patrimonio.bens.find(y => norm(y.descricao)===norm(x.descricao));
-        if (old && old.valor === x.valor && (x.obs == null || x.obs === old.obs) && (x.data == null || x.data === old.data)) return;
+        if (old && old.valor === x.valor && (x.obs == null || x.obs === old.obs) && (x.data == null || x.data === old.data) && (x.depreciacao == null || x.depreciacao === (old.depreciacao || 0))) return;
         if (!old && x.valor === 0) return;
-        add('Patrimônio', `bem "${x.descricao}": ${old ? BRL(old.valor) + ' → ' : ''}${BRL(x.valor)}${x.valor===0?' (vendido, sai)':''}`);
+        add('Patrimônio', `bem "${x.descricao}": ${old ? BRL(old.valor) + ' → ' : ''}${BRL(x.valor)}${x.valor===0?' (vendido, sai)':''}${x.depreciacao != null ? `, depreciação de ${PCT(x.depreciacao)}% ao ano` : ''}`);
         ops.push(() => { const bs = S.patrimonio.bens; if (x.valor === 0) tira(bs, old);
-          else if (old) Object.assign(old, {valor:x.valor, ...(x.data?{data:x.data}:{}), ...(x.obs?{obs:x.obs}:{})}); else bs.push({descricao:x.descricao, valor:x.valor, ...(x.data?{data:x.data}:{}), ...(x.obs?{obs:x.obs}:{})}); }); }); }
+          else if (old) { Object.assign(old, {valor:x.valor, ...(x.data?{data:x.data}:{}), ...(x.obs?{obs:x.obs}:{})}); if (x.depreciacao != null) { if (x.depreciacao) old.depreciacao = x.depreciacao; else delete old.depreciacao; } }
+          else bs.push({descricao:x.descricao, valor:x.valor, ...(x.data?{data:x.data}:{}), ...(x.obs?{obs:x.obs}:{}), ...(x.depreciacao?{depreciacao:x.depreciacao}:{})}); }); }); }
     if (p.recebidos != null) { if (!Array.isArray(p.recebidos) || p.recebidos.some(x => !isStr(x?.descricao) || !isNum(x.valor) || (x.data != null && !isDate(x.data)) || (x.destino != null && typeof x.destino !== 'string'))) errors.push('patrimonio.recebidos: cada item precisa de descricao e valor.');
       else p.recebidos.forEach(x => { if (S.patrimonio.recebidos.some(y => y.descricao===x.descricao && y.valor===x.valor && y.data===x.data)) return;
         add('Patrimônio', `recebido "${x.descricao}": ${BRL(x.valor)}`);
@@ -1629,7 +1812,7 @@ $('#pdf-out').addEventListener('click', e => {
 $('#imp-apply').onclick = () => { if (!pending) return; const ops = pending, n = ops.length; $('#d-import').close(); $('#imp-text').value = ''; change(`Importação: ${n} ${n===1?'alteração':'alterações'}`, () => ops.forEach(f => f())); };
 
 // ================= navegação e render =================
-const VIEWS = ['geral','meses','contas','cartao','invest','proj'];
+const VIEWS = ['geral','meses','contas','cartao','invest','proj','diag'];
 const SCREENS = ['loading','fatal','setup','login','vazio', ...VIEWS];
 let view = 'loading';
 function paint() {
@@ -1644,7 +1827,7 @@ function render() {
   derive(); paint();
   if (!VIEWS.includes(view) || !D.length) return;
   rngFlow.refresh(); rngRecent.refresh();
-  drawKpis(); drawFaseChips(); drawFlow(); drawSplit(); drawCum(); drawRecent(); drawMonths(); drawDetail(); drawContas(); drawCartao(); drawInvest(); proj();
+  drawKpis(); drawFaseChips(); drawFlow(); drawSplit(); drawCum(); drawRecent(); drawMonths(); drawDetail(); drawContas(); drawCartao(); drawInvest(); proj(); drawDiag();
 }
 let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(render, 150); });
 

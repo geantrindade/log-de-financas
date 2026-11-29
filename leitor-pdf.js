@@ -176,7 +176,8 @@
   }
 
   // ---------- Documentos -> importação v1 ----------
-  // regras: {fatura: 'pagamento'|'compras', limite: número, contrapartes: [{padrao, tipo:'gasto'|'investimento'|'patrimonio'|'ignorar'|'reembolso', classe?, ativo?}]}
+  // regras: {fatura: 'pagamento'|'compras', limite: número, contrapartes: [{padrao, tipo:'gasto'|'investimento'|'patrimonio'|'ignorar'|'reembolso', classe?, ativo?,
+  //   reembolso?: fração 0–1 que volta de cada pagamento, reembolso_fixo?: R$ que volta de cada pagamento (reembolso que cai fora desta conta)}]}
   const SUGERE_INVEST = /CORRETORA|EXCHANGE|BINANCE|MERCADO BITCOIN|FOXBIT|NOVADAX|AVENUE|NOMAD|INTER&CO|WISE|INVESTIMENTOS/;
   const REGRAS_PADRAO = {fatura: 'compras', limite: 3000, contrapartes: [], renomeados: {}};
   // tickers renomeados (ticker antigo -> novo) vêm só de regras.renomeados, dentro do arquivo cifrado
@@ -184,6 +185,8 @@
   const ymAdd = (s, k) => { const [y, m] = s.split('-').map(Number); const d = new Date(y, m - 1 + k, 1); return ym(d.getFullYear(), d.getMonth() + 1); };
   const mesInteiro = e => e.de.endsWith('-01') && ymAdd(e.de.slice(0, 7), 1) === ymAdd(e.ate.slice(0, 7), 1) && new Date(+e.ate.slice(0, 4), +e.ate.slice(5, 7), 0).getDate() === +e.ate.slice(8);
   const TIPOS_DO = {in: ['entrada', 'reembolso', 'movimentacao', 'ignorar'], out: ['gasto', 'investimento', 'patrimonio', 'movimentacao', 'ignorar']};
+  // parte do pagamento que é devolvida depois, noutra conta (reembolso); abate das saídas do mês do pagamento
+  const reembDe = (r, v) => !r ? 0 : r.reembolso_fixo > 0 ? Math.min(v, r.reembolso_fixo) : r.reembolso > 0 ? v * Math.min(1, r.reembolso) : 0;
   const regraDe = (regras, cp, sentido) => (regras.contrapartes || []).filter(r => cp && cp.includes(norm(r.padrao)) && (!r.sentido || r.sentido === sentido) && (!sentido || TIPOS_DO[sentido].includes(r.tipo))).sort((a, b) => norm(b.padrao).length - norm(a.padrao).length)[0]; // a mais específica vence
 
   // decisoes: {[id]: {tipo, classe?, ativo?, valor?}} escolhidas pelo usuário na revisão
@@ -217,7 +220,7 @@
 
     // 1) extratos: gastos por mês, fatura paga no mês, investimentos via Pix
     const porMes = {};
-    const M = k => porMes[k] = porMes[k] || {gasto: 0, fatura: 0, reemb: 0, credito: 0, propriaOut: 0, invest: 0, entrada: 0, itens: []};
+    const M = k => porMes[k] = porMes[k] || {gasto: 0, fatura: 0, reemb: 0, reembFora: 0, credito: 0, propriaOut: 0, invest: 0, entrada: 0, itens: []};
     for (const e of extratos) {
       if (!mesInteiro(e)) avisos.push(`Extrato de ${e.de} a ${e.ate} não cobre um mês inteiro; usei só para aportes.`);
       e.movs.forEach((m, i) => {
@@ -255,7 +258,7 @@
             else if (m.valor >= regras.limite) { revisar.push({...base, sugestao: 'gasto', motivo: `acima de R$ ${regras.limite.toLocaleString('pt-BR')}`}); tipo = 'gasto'; }
             else tipo = 'gasto';
           }
-          if (tipo === 'gasto') mm.gasto += m.valor;
+          if (tipo === 'gasto') { mm.gasto += m.valor; mm.reembFora += reembDe(regra, m.valor); }
           if (tipo === 'investimento') { if (!classe) { if (!revisar.some(r => r.id === id)) revisar.push({...base, sugestao: 'investimento', motivo: 'falta a classe'}); }
             else if (regra?.cripto || dec?.cripto) { if (!cobertoCripto(m.data)) semCripto.push(m.data); }   // aporte de cripto sai das conversões, nunca do Pix
             else out.aportes.push({data: m.data, ativo: ativo || m.contraparte, classe, valor: m.valor, origem: dec ? 'revisao' : 'extrato'}); mm.invest += m.valor; }
@@ -284,10 +287,10 @@
     for (const e of extratos.filter(mesInteiro)) {
       const k = e.de.slice(0, 7), mm = M(k), fk = fatPorMes[k];
       if (fk == null) { avisos.push(`${k}: sem a fatura que conta neste mês (regra "${regras.fatura}"). Saídas não calculadas.`); continue; }
-      const saidas = Math.round(mm.gasto - mm.reemb + fk), old = (S.meses || []).find(x => x.mes === k);
+      const reembolso = r2(mm.reemb + mm.reembFora), saidas = Math.round(mm.gasto - reembolso + fk), old = (S.meses || []).find(x => x.mes === k);
       const entradas = Math.round(mm.entrada);
-      out.meses.push({mes: k, saidas, entradas});
-      resumo.push({tipo: 'mes', mes: k, saidas, entradas, logSaidas: old?.saidas ?? null, logEntradas: old?.entradas ?? null, gastoConta: r2(mm.gasto), fatura: fk, reembolsos: r2(mm.reemb), creditos: r2(mm.credito), paraContasProprias: r2(mm.propriaOut), investimentoPix: r2(mm.invest),
+      out.meses.push({mes: k, saidas, entradas, ...(reembolso > 0 ? {reembolso} : {})});
+      resumo.push({tipo: 'mes', mes: k, saidas, entradas, logSaidas: old?.saidas ?? null, logEntradas: old?.entradas ?? null, gastoConta: r2(mm.gasto), fatura: fk, reembolsos: r2(mm.reemb + mm.reembFora), creditos: r2(mm.credito), paraContasProprias: r2(mm.propriaOut), investimentoPix: r2(mm.invest),
         maioresGastos: mm.itens.filter(x => x.tipo === 'gasto').sort((a, b) => b.valor - a.valor).slice(0, 3).map(x => ({data: x.data, contraparte: x.contraparte, valor: x.valor}))});
     }
 

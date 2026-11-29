@@ -118,4 +118,14 @@ ok(r2.json.aportes.length === r.json.aportes.length && !(r2.json.posicoes || [])
   r5 = L.montar([e1, nota], S5, rg5, {[idP]: {tipo: 'gasto'}, [idR]: {tipo: 'reembolso'}});
   const k5 = r5.json.meses.find(x => x.mes === '2032-01');
   ok(k5.saidas === 200 + 50 + 4000 - 100, 'conta própria: decisão "gasto" na saída e "reembolso" na entrada são respeitadas'); }
+// cenário 6: reembolso que cai fora da conta (regra com fração ou valor fixo por pagamento) abate das saídas e fica anotado no mês
+{ const S6 = {meses: [], faturas: [], importados: [], aportes: [], posicoes: []};
+  const rg6 = {fatura: 'pagamento', contrapartes: [{padrao: 'TERAPEUTA FICTICIO', sentido: 'out', tipo: 'gasto', reembolso: 1}, {padrao: 'CLINICA FICTICIA', sentido: 'out', tipo: 'gasto', reembolso_fixo: 300}]};
+  const e6 = ext('2033-03-01', '2033-03-31', [mov('2033-03-02','out','Transferência enviada pelo Pix','TERAPEUTA FICTICIO',900), mov('2033-03-03','out','Transferência enviada pelo Pix','CLINICA FICTICIA',600),
+    mov('2033-03-04','out','Transferência enviada pelo Pix','LOJA',100), mov('2033-03-05','out','Pagamento de fatura','',50)]);
+  const j6 = L.montar([e6], S6, rg6).json.meses.find(x => x.mes === '2033-03');
+  ok(j6.saidas === 900 + 600 + 100 + 50 - 900 - 300, 'reembolso de 100% e reembolso fixo abatem das saídas');
+  ok(j6.reembolso === 1200, 'mês anota quanto de reembolso já foi abatido');
+  const j6b = L.montar([e6], S6, {fatura: 'pagamento', contrapartes: []}).json.meses.find(x => x.mes === '2033-03');
+  ok(j6b.saidas === 1650 && j6b.reembolso == null, 'sem regra de reembolso nada é abatido'); }
 console.log(out.join('\n')); console.log(out.filter(x => x.startsWith('FAIL')).length + ' falhas de ' + out.length);
