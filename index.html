@@ -977,12 +977,17 @@ function drawKpis() {
 const rendaReal = () => avg(D.slice(-12).map(m=>m.iT));
 const gastoReal = () => avg(D.slice(-12).map(m=>m.oT));
 function drawSplit() {
-  const renda = rendaReal(), aporte = S.meta.aporte_mensal || 0;
-  const csum = S.contas.reduce((s,c)=>s+c.valor,0), fat12 = avg(S.faturas.slice(-12).map(f=>f.valor));
-  const rows = [['Contas fixas','var(--c-contas)',csum],['Fatura média (12 m)','var(--c-fatura)',fat12],['Aporte (vira patrimônio)','var(--c-aporte)',aporte]];
+  const renda = rendaReal(), gasto = gastoReal(), meta = S.meta.aporte_mensal || 0;
+  // aporte realizado: média dos aportes registrados nos mesmos 12 meses da renda e do gasto (a meta fica só como referência)
+  const ult = new Set(D.slice(-12).map(m=>m.ym));
+  const aporte = ult.size ? S.aportes.filter(a => ult.has(String(a.data).slice(0,7))).reduce((s,a)=>s+a.valor,0) / ult.size : 0;
+  // Contas fixas pagas no cartão já estão dentro da fatura: o resto do gasto é o gasto típico menos as contas, não a fatura inteira.
+  const csum = S.contas.reduce((s,c)=>s+c.valor,0), outros = Math.max(0, gasto - csum);
+  const rows = [['Contas fixas','var(--c-contas)',csum],['Outros gastos (12 m)','var(--c-fatura)',outros],['Aporte (média 12 m)','var(--c-aporte)',aporte]];
   const sobra = renda - rows.reduce((s,x)=>s+x[2],0);
   $('#split').innerHTML = `<div class="kpi" style="margin-bottom:.4rem;display:flex;align-items:baseline;gap:.5rem"><span class="lbl">Renda (média 12 m)</span><span class="val num" style="margin-left:auto">${BRL(renda)}</span></div><div id="sp"></div>
-    <div style="display:flex;margin-top:.6rem;padding-top:.5rem;border-top:1px solid var(--line)"><span>Sobra</span><span class="num ${sobra<0?'neg':'pos'}" style="margin-left:auto;font-weight:600">${BRL(sobra)}</span></div>`;
+    <div style="display:flex;margin-top:.6rem;padding-top:.5rem;border-top:1px solid var(--line)"><span>Sobra</span><span class="num ${sobra<0?'neg':'pos'}" style="margin-left:auto;font-weight:600">${BRL(sobra)}</span></div>
+    <p class="muted" style="font-size:.8rem;margin:.4rem 0 0">Outros gastos = gasto típico (${BRL(gasto)}) menos as contas fixas.${csum > gasto ? ' <span class="warn">As contas fixas passam do gasto típico: alguma está alta.</span>' : ''}${meta ? ` Aporte registrado nos 12 meses; a meta é ${BRL(meta)} por mês.` : ''}</p>`;
   hbars($('#sp'), rows, renda);
 }
 function drawCum() { let acc = 0; const cum = D.map(m => acc += m.b); lines($('#ch-cum'), D.map(m=>m.ym), [cum], {colors:['var(--accent)'], xlabel: ym2s, zero:true}); }

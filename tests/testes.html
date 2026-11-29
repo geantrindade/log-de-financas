@@ -322,6 +322,10 @@ const SENHA = 'cavalo bateria grampo correto azul', SENHA2 = 'outra frase bem co
     importar({ versao: 1, meses: [{ mes: '2030-01', saidas: 1, entradas: 1, fase: 7 }] });
     ok(/fase precisa ser um texto/.test(txt('#imp-err')), txt('#imp-err')); q('#d-import').close();
   });
+  await test('"para onde vai" não soma a fatura por cima das contas fixas', () => {
+    const t = txt('#split');
+    ok(/Outros gastos/.test(t) && /Aporte \(média 12 m\)/.test(t) && !/Fatura média/.test(t), t);
+  });
   await test('voltar as regras para "mês do pagamento" depois de "mês das compras" gera aviso', () => {
     const n0 = histN();
     importar({ versao: 1, regras: { fatura: 'compras', contrapartes: [] } }); click('#imp-apply');
