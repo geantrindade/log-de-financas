@@ -1004,7 +1004,7 @@ function explain(m) {
     out.push(cmp(m.i, avg(prev.map(x=>x.i)), 'Entradas') + '.');
   } else out.push('Sem meses anteriores para comparar.');
   const f = S.faturas.find(x=>x.mes===m.ym);
-  if (f) { const fp = S.faturas.filter(x=>x.mes<m.ym).slice(-12); out.push(`Cartão: fatura de ${BRL(f.valor)}${fp.length ? ` (${cmp(f.valor, avg(fp.map(x=>x.valor)), 'média').replace(/^média /,'')})` : ''}; fora do cartão ${BRL(m.o - f.valor)} (contas fixas cadastradas somam ${BRL(S.contas.reduce((s,c)=>s+c.valor,0))}).`); }
+  if (f) { const fp = S.faturas.filter(x=>x.mes<m.ym).slice(-12); out.push(`Cartão: fatura de ${BRL(f.valor)}${fp.length ? ` (${cmp(f.valor, avg(fp.map(x=>x.valor)), 'média').replace(/^média /,'')})` : ''}; fora do cartão ${BRL(m.o - f.valor)}.`); }
   const exS = (m.eventos||[]).filter(e=>e.tipo==='saida'), exE = (m.eventos||[]).filter(e=>e.tipo==='entrada');
   if (exS.length) out.push(`Saídas anotadas: ${exS.map(e=>esc(e.descricao) + (e.valor?` (${BRL(e.valor)})`:'')).join(', ')}.`);
   if (exE.length) out.push(`Entradas anotadas: ${exE.map(e=>esc(e.descricao) + (e.valor?` (${BRL(e.valor)})`:'')).join(', ')}.`);
@@ -1053,7 +1053,7 @@ function drawDetail() {
   $('#mdetail').innerHTML = `
     <div class="phead"><h3>${ym2s(m.ym)}</h3>${eraTag(m.fase)}<span class="spacer"></span><button type="button" class="btn small" id="b-edit">Editar</button></div>
     <div class="row2" style="margin:.6rem 0">
-      <div class="kpi"><div class="lbl">Saídas</div><div class="val num neg">${BRL(m.o)}</div><div class="sub">${pavg?`típico ${m.oT>pavg?'+':''}${Math.round(100*(m.oT/pavg-1))}% vs média típica dos 12 meses anteriores`:''}</div></div>
+      <div class="kpi"><div class="lbl">Saídas</div><div class="val num neg">${BRL(m.o)}</div><div class="sub">${pavg?`saídas típicas ${m.oT>pavg?'+':''}${Math.round(100*(m.oT/pavg-1))}% vs a média dos 12 meses anteriores`:''}</div></div>
       <div class="kpi"><div class="lbl">Entradas</div><div class="val num pos">${BRL(m.i)}</div><div class="sub">saldo ${BRL(m.b)}</div></div>
     </div>
     ${(m.partes||[]).length ? `<h2 style="margin-top:.8rem">Composição das entradas</h2><ul class="lines">${m.partes.map(p=>`<li>${esc(p.descricao)}<span class="num">${BRL(p.valor)}</span></li>`).join('')}</ul>` : ''}
