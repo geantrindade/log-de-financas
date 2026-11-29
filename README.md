@@ -1,6 +1,6 @@
 # Log de finanças
 
-Painel pessoal de finanças: fluxo mensal, contas fixas, cartão, investimentos e projeções.
+Painel pessoal de finanças: fluxo mensal, contas fixas, cartão, investimentos, projeções e diagnóstico.
 Roda inteiro no navegador, no GitHub Pages. Não tem backend nem etapa de build.
 O único código de terceiros é o pdf.js, copiado em `vendor/`, sem CDN.
 Segue o mesmo esquema do [log-de-ideias](https://github.com/geantrindade/log-de-ideias).
@@ -63,6 +63,9 @@ O `.gitignore` bloqueia qualquer `.json` e `.pdf`, como segunda barreira. A varr
 **Importar** aceita um JSON com `"versao": 1` e qualquer subconjunto destas seções:
 `meta`, `fases`, `meses`, `faturas`, `contas` (com `"remover": true`), `aportes`, `posicoes`, `classes`,
 `proventos`, `cambio` e `patrimonio` (`reserva`, `a_receber`, `bens`, `recebidos`).
+Campos opcionais: `meta.beneficios_mensal`, `meta.cortes` (`{"categoria › conta": %}`), `meta.anotacoes` (lista de textos),
+`meses[].reembolso` (quanto de reembolso já foi abatido das saídas do mês) e `bens[].depreciacao` (% ao ano, com `data`).
+`regras_incluir` acrescenta ou troca regras do leitor (mesmo padrão e sentido) sem reescrever as outras.
 O leitor de PDFs usa ainda `importados`, `regras`, `aportes_periodo`, `faturas_substituir` e `meta.posicoes_em`.
 O botão "Colar modelo de exemplo" mostra o formato com valores fictícios.
 
@@ -89,6 +92,7 @@ Regras pessoais (instituições, contas próprias, tickers renomeados em `regras
 - Aportes vêm das notas de negociação e das conversões de cripto, nunca do Pix para a corretora.
 - No período de cada extrato, os aportes do log antigo e os tirados de extratos são substituídos pelos reais. Ficam os digitados à mão, os de histórico, os de notas e conversões e os decididos em "A revisar".
 - Uma regra de "sempre assim" vale só para o sentido em que foi criada (dinheiro que entra ou que sai).
+- Uma regra pode ter `reembolso` (fração de 0 a 1) ou `reembolso_fixo` (R$ por pagamento): para gasto que é devolvido em outra conta. O valor sai das saídas do mês do pagamento e fica anotado no mês.
 - Compras até `meta.posicoes_em` (data em que a carteira foi digitada) viram só aporte, sem somar de novo na carteira.
 
 **Exportar** baixa todos os dados em texto aberto. Guarde fora do repositório e apague depois.
@@ -102,10 +106,13 @@ Regras pessoais (instituições, contas próprias, tickers renomeados em `regras
 - Contas anuais viram provisão mensal.
 - Bens ficam fora das saídas, do patrimônio investido e das projeções.
 - Evento com valor separa o extraordinário do típico. Evento sem valor é só o motivo.
+- Reembolsos abatem as saídas do mês do gasto, mesmo quando o dinheiro volta em outro banco.
+- Benefícios pagos fora da conta (`meta.beneficios_mensal`) entram na renda e no gasto de reserva, poupança, autonomia, projeções e diagnóstico; os meses mostram só a conta.
+- Bem com `depreciacao` vale a compra (ou a última avaliação) menos a taxa ao ano desde `data`. A perda aparece como custo fora da conta, não como saída.
 
 ## Onde aportar
 
-1. Se reserva + a receber não chega a 6 vezes o gasto típico de 12 meses, o aporte cobre essa diferença primeiro.
+1. Se reserva + a receber não chega a 6 vezes o gasto médio de 12 meses (com extraordinários e benefícios), o aporte cobre essa diferença primeiro.
 2. O resto vai para as classes abaixo do alvo, na proporção do que falta em R$ em cada uma, arredondado para 50. Nada é vendido.
 
 Os alvos ficam em "Ajustar alvos". O campo "Próximo aporte" só simula a divisão e não altera os dados.
@@ -113,11 +120,21 @@ Os alvos ficam em "Ajustar alvos". O campo "Próximo aporte" só simula a divis�
 ## Projeções
 
 - Simulação mês a mês em valores nominais, depois descontada a inflação (reais de hoje).
-- Os valores iniciais vêm dos dados: patrimônio, renda típica e gasto típico de 12 meses.
+- Os valores iniciais vêm dos dados: patrimônio, renda típica e gasto típico de 12 meses, os dois somados aos benefícios.
+- Eles se atualizam quando os dados mudam; a premissa que você mexeu à mão fica como está.
 - Aumento de renda = inflação + 2% real ao ano. Os 2% são uma suposição, não uma medida.
 - Aumento de gasto = inflação + (fatia do aumento de renda que virou gasto no log) × 2% × renda/gasto.
 - Inflação padrão: IPCA de 12 meses até out/2026, 4,63% (IBGE).
 - Independência: gasto anual ÷ 4%. É uma regra prática baseada em dados dos EUA, não uma garantia.
+
+## Diagnóstico
+
+Tudo é recalculado dos dados das outras abas: nada é texto fixo.
+- Indicadores com selo (bom, atenção, alerta): poupança, reserva, gasto × renda, tendência do gasto, aporte, carteira × alvos e autonomia.
+- Últimos 12 meses contra os 12 anteriores. O aporte só é comparado se houver aportes registrados em pelo menos 6 dos 12 meses anteriores.
+- Conselhos gerados pelos indicadores; o que não aparece no extrato (benefícios, reembolsos, depreciação).
+- Plano de cortes: % por conta fixa, salvo em `meta.cortes`.
+- Próximo ano e longo prazo: sem mudar nada, se a alta dos últimos 6 meses continuar e com o plano de cortes. Rendimento, inflação, aumentos e horizonte vêm de Projeções.
 
 ## Teste local
 

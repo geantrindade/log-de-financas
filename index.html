@@ -1290,12 +1290,14 @@ $('#receb-ok').onclick = () => {
 };
 
 // ================= projeções =================
-let projInit = false, PROP_GASTO = 0.5;
+let projInit = false, projAuto = {}, PROP_GASTO = 0.5;
 const PJ = [['p0','n0',v=>NUM(v)],['pin','nin',v=>NUM(v)],['pg','ng',v=>DEC(v,2)],['pout','nout',v=>NUM(v)],['pr','nr',v=>DEC(v)],['pi','ni',v=>DEC(v,2)],['pgo','ngo',v=>DEC(v,2)],['ph','nh',v=>String(v)]];
 const pval = id => { const r = $('#'+id); return r.dataset.v != null ? +r.dataset.v : +r.value; };
 function setRange(id, v) { const r = $('#'+id); if (v > +r.max) r.max = Math.ceil(v); if (v < +r.min) r.min = Math.floor(v); r.value = v; r.dataset.v = v; }
 function proj(src) {
-  if (!projInit) {
+  // premissas padrão saem dos dados a cada render (importar ou editar meses muda renda e gasto);
+  // a premissa que você mexeu à mão fica como está
+  {
     const sal = latestSaldos().reduce((s,x)=>s+x.saldo,0) + S.patrimonio.reserva + S.patrimonio.a_receber.reduce((s,x)=>s+x.valor,0);
     // Padrão do log: de cada R$ 1 a mais de renda típica (12 m vs 12 m anteriores), quanto virou gasto típico.
     // A renda real sobe 2% ao ano (suposição: progressão de carreira; não dá para medir com poucas trocas de emprego).
@@ -1307,7 +1309,7 @@ function proj(src) {
     const pgo0 = ((1+inf0/100)*(1+goReal) - 1)*100;
     const ini = {p0: sal, pin: rendaReal() + BEN(), pout: gastoReal() + BEN(), pi: inf0, pg: +pg0.toFixed(2), pgo: +pgo0.toFixed(2)};
     $('#pj-padrao').textContent = `Aumentos padrão: renda = inflação + 2% ao ano (suposição: progressão de carreira, não medida). Gasto = inflação + a parte do aumento de renda que costuma virar gasto: no seu log, de cada R$ 1 a mais de renda, R$ ${DEC(PROP_GASTO,2)} virou gasto (últimos 12 meses contra os 12 anteriores${prev.length ? '' : '; sem 24 meses de log, usa 0,50'}).`;
-    Object.entries(ini).forEach(([id,v]) => setRange(id, v)); projInit = true;
+    Object.entries(ini).forEach(([id,v]) => { if (!projInit || Math.abs(pval(id) - projAuto[id]) < 1e-9) setRange(id, v); }); projAuto = ini; projInit = true;
   }
   // campo de texto aceita qualquer valor e estende a barra se passar do limite
   if (src) { const rid = PJ.find(x => x[1] === src)[0], v = parseBR($('#'+src).value); if (isFinite(v)) setRange(rid, v); }
@@ -1332,7 +1334,7 @@ PJ.forEach(([rid,nid]) => { $('#'+rid).oninput = () => { delete $('#'+rid).datas
 // benefícios: salvo em meta; refaz renda e gasto padrão das projeções
 $('#nben').onchange = () => { const raw = $('#nben').value.trim(), v = raw ? parseBR(raw) : 0;
   if (!isFinite(v) || v < 0) { $('#nben').value = BEN() ? NUM(BEN()) : ''; return; }
-  projInit = false; change(`Benefícios por mês: ${BRL(v)}`, () => { if (v) S.meta.beneficios_mensal = v; else delete S.meta.beneficios_mensal; }); };
+  change(`Benefícios por mês: ${BRL(v)}`, () => { if (v) S.meta.beneficios_mensal = v; else delete S.meta.beneficios_mensal; }); };
 
 // Patrimônio mês a mês, em valores nominais; renda e gasto sobem uma vez por ano (g, go); a série anual é em reais de hoje.
 // Alvo de independência no ano k = gasto anual daquele ano ÷ 4%, em reais de hoje. ind = primeiro ano em que o patrimônio passa do alvo (−1 se não passa).
@@ -1353,11 +1355,13 @@ function diagCalc() {
   const l12 = D.slice(-12), p12 = D.slice(-24, -12), ben = BEN(), mean = (a, f) => a.length ? avg(a.map(f)) : 0;
   const meses = a => new Set(a.map(m => m.ym));
   const apDe = a => { const ms = meses(a); return a.length ? S.aportes.filter(x => ms.has(String(x.data).slice(0, 7))).reduce((t, x) => t + x.valor, 0) / a.length : 0; };
+  // meses com algum aporte registrado: com menos de 6 nos 12 anteriores, o log não cobre o período e a comparação engana
+  const mesesComAporte = a => { const ms = meses(a); return new Set(S.aportes.map(x => String(x.data).slice(0, 7)).filter(m => ms.has(m))).size; };
   const fatDe = a => { const ms = meses(a), fs = S.faturas.filter(f => ms.has(f.mes)); return fs.length ? avg(fs.map(f => f.valor)) : 0; };
   const c = {ben, n12: l12.length, np: p12.length,
     renda: mean(l12, m => m.iT), gasto: mean(l12, m => m.oT), rendaTot: mean(l12, m => m.i), gastoTot: mean(l12, m => m.o),
     rendaAnt: mean(p12, m => m.iT), gastoAnt: mean(p12, m => m.oT), g6: mean(D.slice(-6), m => m.oT), g3: mean(D.slice(-3), m => m.oT),
-    aporte: apDe(l12), aporteAnt: apDe(p12), fat: fatDe(l12), fatAnt: fatDe(p12),
+    aporte: apDe(l12), aporteAnt: mesesComAporte(p12) >= 6 ? apDe(p12) : null, fat: fatDe(l12), fatAnt: fatDe(p12),
     meta: S.meta.aporte_mensal || 0, vida: gastoVida(), dep: depMensal(), reemb: l12.reduce((s, m) => s + (m.reembolso || 0), 0)};
   c.tx = c.rendaTot + ben ? 100 * (1 - (c.gastoTot + ben) / (c.rendaTot + ben)) : 0;
   const inv = S.posicoes.reduce((s, p) => s + valorPos(p), 0);
@@ -1380,7 +1384,7 @@ function drawDiag() {
   const P = {p0: pval('p0'), g: pval('pg')/100, go: pval('pgo')/100, r: pval('pr')/100, inf: pval('pi')/100, h: Math.max(1, Math.min(80, Math.round(pval('ph'))))};
   const vida = c.gasto + ben;
   $('#dkpis').innerHTML =
-    kpi('Custo de vida (12 m)', BRL(vida), `gasto típico ${BRL(c.gasto)}${ben ? ` + benefícios ${BRL(ben)}` : ''}${c.dep ? `<br>+ depreciação de bens: uns ${BRL(c.dep)}` : ''}`) +
+    kpi('Custo de vida (12 m)', BRL(vida), `gasto típico ${BRL(c.gasto)}${ben ? ` + benefícios ${BRL(ben)}` : ''}${c.dep ? `<br>fora isso, a depreciação de bens: uns ${BRL(c.dep)}/mês` : ''}`) +
     kpi('Taxa de poupança (12 m)', Math.round(c.tx) + '%', `de cada R$ 100 que entram, ficam R$ ${Math.max(0, Math.round(c.tx))}`, c.tx < 0 ? 'neg' : 'pos') +
     kpi('Reserva de emergência', `${DEC(c.resM)} meses`, `meta: 6 meses${c.faltaRes ? `<br><span class="warn">faltam ${BRL(c.faltaRes)}</span>` : ''}${c.rec ? `<br>com o que há a receber: ${DEC(c.resRecM)} meses` : ''}`) +
     kpi('Aporte (média 12 m)', BRL(c.aporte), c.meta ? `${Math.round(100 * div(c.aporte, c.meta))}% da meta de ${BRL(c.meta)}` : `${Math.round(100 * div(c.aporte, c.renda + ben))}% da renda`);
@@ -1388,13 +1392,13 @@ function drawDiag() {
   // situação financeira: indicadores com selo bom / atenção / alerta
   const I = [], top = c.classes.slice().sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff))[0], abaixo = c.classes.filter(x => x.diff < -2).sort((a, b) => a.diff - b.diff);
   I.push({n: 'Poupança', v: Math.round(c.tx) + '%', st: nivel(c.tx, 30, 15), t: `De cada R$ 100 que entram, R$ ${Math.max(0, Math.round(c.tx))} não viram gasto. Acima de 30% é folgado; abaixo de 15%, apertado.`});
-  I.push({n: 'Reserva de emergência', v: `${DEC(c.resM)} meses`, st: nivel(c.resM, 6, 3), t: `Custo de vida de ${BRL(c.vida)} por mês${ben ? ' (com os benefícios, que param junto com o emprego)' : ''}. ${c.faltaRes ? `Faltam ${BRL(c.faltaRes)} para 6 meses.` : 'Meta de 6 meses atingida.'}${c.rec ? ` Contando o que há a receber: ${DEC(c.resRecM)} meses.` : ''}`});
+  I.push({n: 'Reserva de emergência', v: `${DEC(c.resM)} meses`, st: nivel(c.resM, 6, 3), t: `Base: gasto médio de ${BRL(c.vida)} por mês, com extraordinários${ben ? ' e benefícios (que param junto com o emprego)' : ''}. ${c.faltaRes ? `Faltam ${BRL(c.faltaRes)} para 6 meses.` : 'Meta de 6 meses atingida.'}${c.rec ? ` Contando o que há a receber: ${DEC(c.resRecM)} meses.` : ''}`});
   if (c.np >= 6 && c.rendaAnt > 0 && c.gastoAnt > 0)
     I.push({n: 'Gasto × renda', v: c.pr != null ? `R$ ${DEC(Math.max(0, c.pr), 2)}` : pctTxt(100 * (c.gasto / c.gastoAnt - 1)), st: c.pr != null ? nivel(c.pr, 0.5, 0.8, false) : (c.gasto > c.gastoAnt ? 'alerta' : 'bom'),
       t: `Contra os 12 meses anteriores: renda típica ${pctTxt(100 * (c.renda / c.rendaAnt - 1))}, gasto típico ${pctTxt(100 * (c.gasto / c.gastoAnt - 1))}.${c.pr != null ? ` De cada R$ 1 a mais de renda, R$ ${DEC(Math.max(0, c.pr), 2)} virou gasto.` : ''}`});
   if (c.n12 >= 6) I.push({n: 'Tendência do gasto', v: pctTxt(c.t3), st: nivel(c.t3, 5, 15, false), t: `Gasto típico dos últimos 3 meses: ${BRL(c.g3)} por mês; dos últimos 6: ${BRL(c.g6)}; média de 12: ${BRL(c.gasto)}.`});
   if (c.meta || c.aporte) { const pm = c.meta ? 100 * c.aporte / c.meta : null;
-    I.push({n: 'Aporte', v: pm != null ? Math.round(pm) + '%' : BRL(c.aporte), st: pm != null ? nivel(pm, 95, 75) : 'bom', t: `Média de ${BRL(c.aporte)} por mês nos últimos 12 meses${c.meta ? `, contra a meta de ${BRL(c.meta)}` : ''}${c.aporteAnt ? `; nos 12 anteriores, ${BRL(c.aporteAnt)}` : ''}.`}); }
+    I.push({n: 'Aporte', v: pm != null ? Math.round(pm) + '%' : BRL(c.aporte), st: pm != null ? nivel(pm, 90, 75) : 'bom', t: `Média de ${BRL(c.aporte)} por mês nos últimos 12 meses${c.meta ? `, contra a meta de ${BRL(c.meta)}` : ''}${c.aporteAnt ? `; nos 12 anteriores, ${BRL(c.aporteAnt)}` : ''}.`}); }
   if (c.temAlvo && top) I.push({n: 'Carteira × alvos', v: `${top.diff > 0 ? '+' : ''}${DEC(top.diff)} pp`, st: nivel(Math.abs(top.diff), 5, 15, false),
     t: `${esc(top.n)}: ${DEC(top.pct)}% da carteira (alvo ${top.obj}%).${abaixo.length ? ` Abaixo do alvo: ${abaixo.map(x => `${esc(x.n)} (${DEC(x.pct)}% de ${x.obj}%)`).join(', ')}.` : ''}`});
   I.push({n: 'Autonomia', v: `${DEC(c.autM / 12)} anos`, st: nivel(c.autM, 24, 6), t: `Investimentos, reserva e o que há a receber pagam ${Math.round(c.autM)} meses do custo de vida.`});
@@ -1405,8 +1409,8 @@ function drawDiag() {
     return `<tr><td>${n}</td><td class="r num">${c.np ? BRL(a) : '—'}</td><td class="r num">${BRL(b)}</td><td class="r num ${cls}">${d != null ? pctTxt(d) : ''}</td></tr>`; };
   $('#dcomp').innerHTML = `<thead><tr><th></th><th class="r">12 anteriores</th><th class="r">Últimos 12</th><th class="r">Variação</th></tr></thead><tbody>` +
     lin('Renda típica', c.rendaAnt, c.renda) + lin('Gasto típico', c.gastoAnt, c.gasto, true) + lin('Saldo típico', c.rendaAnt - c.gastoAnt, c.renda - c.gasto) +
-    lin('Fatura média', c.fatAnt, c.fat, true) + lin('Aporte médio', c.aporteAnt, c.aporte) + '</tbody>';
-  $('#dcomp-note').textContent = `Médias por mês, só da conta (sem benefícios).${c.np && c.np < 12 ? ` Antes dos últimos 12 meses há só ${c.np} meses no log.` : ''}${!c.np ? ' Ainda não há 12 meses anteriores para comparar.' : ''}`;
+    lin('Fatura média', c.fatAnt, c.fat, true) + (c.aporteAnt != null ? lin('Aporte médio', c.aporteAnt, c.aporte) : `<tr><td>Aporte médio</td><td class="r muted">—</td><td class="r num">${BRL(c.aporte)}</td><td></td></tr>`) + '</tbody>';
+  $('#dcomp-note').textContent = `Médias por mês, só da conta (sem benefícios).${c.np && c.np < 12 ? ` Antes dos últimos 12 meses há só ${c.np} meses no log.` : ''}${!c.np ? ' Ainda não há 12 meses anteriores para comparar.' : ''}${c.np && c.aporteAnt == null ? ' Os aportes registrados não cobrem os 12 meses anteriores, então não dá para comparar.' : ''}`;
 
   // próximo ano e longo prazo: premissas de rendimento, inflação, aumentos e horizonte vêm da aba Projeções
   const inc = c.renda + ben, hh = Math.max(P.h, 50);
@@ -1430,11 +1434,11 @@ function drawDiag() {
 
   // conselhos, do mais urgente ao mais geral
   const A = [];
-  if (c.faltaRes) A.push(`<b>Complete a reserva.</b> Faltam ${BRL(c.faltaRes)} para 6 meses de custo de vida${c.aporte ? `; com o aporte médio de ${BRL(c.aporte)}, são ${Math.ceil(c.faltaRes / c.aporte)} ${Math.ceil(c.faltaRes / c.aporte) === 1 ? 'mês' : 'meses'} se tudo for para lá` : ''}. O "Onde aportar" já manda a diferença para a reserva primeiro.`);
+  if (c.faltaRes) A.push(`<b>Complete a reserva.</b> Faltam ${BRL(c.faltaRes)} para 6 meses de gasto${c.aporte ? `; com o aporte médio de ${BRL(c.aporte)}, são ${Math.ceil(c.faltaRes / c.aporte)} ${Math.ceil(c.faltaRes / c.aporte) === 1 ? 'mês' : 'meses'} se tudo for para lá` : ''}. O "Onde aportar" já manda a diferença para a reserva primeiro.`);
   if (c.pr != null && c.pr > 0.5) A.push(`<b>Segure o gasto de ${ano}.</b> De cada R$ 1 a mais de renda, R$ ${DEC(c.pr, 2)} virou gasto. Um teto de ${BRL(c.gasto * (1 + P.inf))} por mês (a média de 12 meses mais a inflação) mantém o padrão de vida e deixa o próximo aumento para o aporte.`);
   if (c.n12 >= 6 && c.t3 > 5) A.push(`<b>O gasto recente subiu.</b> Os últimos 3 meses ficaram ${pctTxt(c.t3)} acima da média de 12. As maiores contas fixas estão no plano de cortes.`);
   if (c.temAlvo && top && top.diff > 10 && abaixo.length) A.push(`<b>Reequilibre com os aportes, sem vender.</b> ${esc(top.n)} está ${DEC(top.diff)} pp acima do alvo; mande os próximos aportes para ${abaixo.map(x => esc(x.n)).join(', ')} até chegar perto dos alvos.`);
-  if (c.meta && c.aporte < 0.95 * c.meta) A.push(`<b>Aporte abaixo da meta.</b> A média é ${BRL(c.aporte)}, ${Math.round(100 * c.aporte / c.meta)}% da meta de ${BRL(c.meta)}.`);
+  if (c.meta && c.aporte < 0.9 * c.meta) A.push(`<b>Aporte abaixo da meta.</b> A média é ${BRL(c.aporte)}, ${Math.round(100 * c.aporte / c.meta)}% da meta de ${BRL(c.meta)}.`);
   if (c.economia) { const b = rows[0], k = rows[rows.length - 1], ganho = k.pat - b.pat, antes = b.ind > 0 && k.ind > 0 ? b.ind - k.ind : null;
     A.push(`<b>Plano de cortes:</b> ${BRL(c.economia)} por mês, ${BRL(12 * c.economia)} por ano. Em ${P.h} anos, o patrimônio fica ${BRL(ganho)} maior${antes ? ` e a independência chega ${antes} ${antes === 1 ? 'ano' : 'anos'} antes` : ''}.`); }
   else A.push('<b>Monte um plano de cortes</b> na tabela abaixo para ver quanto ele adianta o patrimônio e a independência.');
@@ -1516,8 +1520,8 @@ $('#aporte-ok').onclick = () => {
 const MODEL = {
   versao: 1,
   _comentario: "Exemplo com valores fictícios. Só as seções presentes são aplicadas.",
-  meta: { renda_liquida: 9000, aporte_mensal: 1500 },
-  meses: [{ mes: "2030-01", saidas: 7000, entradas: 9500, fase: "emprego A", marco: null,
+  meta: { renda_liquida: 9000, aporte_mensal: 1500, beneficios_mensal: 800, cortes: { "Assinaturas › Exemplo streaming": 50 }, anotacoes: ["anotação de exemplo"] },
+  meses: [{ mes: "2030-01", saidas: 7000, entradas: 9500, fase: "emprego A", marco: null, reembolso: 200,
     partes: [{ descricao: "Salário", valor: 9000 }, { descricao: "Bônus", valor: 500 }],
     eventos: [{ tipo: "saida", descricao: "exemplo de gasto extraordinário", valor: 800 }, { tipo: "entrada", descricao: "bônus" }, { tipo: "nota", descricao: "observação livre" }] }],
   faturas: [{ mes: "2030-01", valor: 2500, nota: "exemplo" }],
@@ -1527,7 +1531,8 @@ const MODEL = {
   classes: [{ nome: "Ações", objetivo: 50 }, { nome: "Renda fixa", objetivo: 50 }],
   proventos: [{ mes: "2030-01", valor: 30 }],
   cambio: { USD: 5.5 },
-  patrimonio: { reserva: 20000, a_receber: [{ descricao: "Empréstimo a um amigo", valor: 1000 }], bens: [{ descricao: "Bicicleta", valor: 2000, obs: "valor estimado" }] }
+  patrimonio: { reserva: 20000, a_receber: [{ descricao: "Empréstimo a um amigo", valor: 1000 }], bens: [{ descricao: "Bicicleta", valor: 2000, data: "2030-01", depreciacao: 10, obs: "valor estimado" }] },
+  regras_incluir: [{ padrao: "CLINICA EXEMPLO", sentido: "out", tipo: "gasto", reembolso_fixo: 100 }]
 };
 function download(name, obj) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], {type:'application/json'})); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
 $('#b-export').onclick = () => { const o = {versao:1, ...JSON.parse(snapNow())};

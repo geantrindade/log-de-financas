@@ -327,11 +327,12 @@ const SENHA = 'cavalo bateria grampo correto azul', SENHA2 = 'outra frase bem co
     ok(/Outros gastos/.test(t) && /Aporte \(média 12 m\)/.test(t) && !/Fatura média/.test(t), t);
   });
   await test('benefícios entram na renda e no gasto, sem mexer nos meses', () => {
-    const n0 = histN(), r0 = txt('#split'), saldo0 = q('#kpis .kpi .val').textContent;
+    const n0 = histN(), r0 = txt('#split'), saldo0 = q('#kpis .kpi .val').textContent, out0 = q('#nout').value, in0 = q('#nin').value;
     fill('#nben', '1.000');
     ok(/Pago com benefícios/.test(txt('#split')) && /\+ benefícios/.test(txt('#split')), txt('#split'));
     ok(/com benefícios/.test(txt('#kpis')), 'gasto típico mostra a versão com benefícios');
     eq(q('#kpis .kpi .val').textContent, saldo0, 'saldo típico não muda: o benefício entra e sai');
+    ok(q('#nout').value !== out0 && q('#nin').value !== in0, 'projeções atualizam renda e gasto padrão com os benefícios');
     fill('#nben', '');
     eq(txt('#split'), r0, 'apagar o campo volta ao painel de antes');
     W().rollbackTo(n0); eq(histN(), n0, 'teste não deixa alterações pendentes');
