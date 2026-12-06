@@ -41,8 +41,10 @@ ok(r.json.meses.find(x => x.mes === '2030-01').saidas === 950 && r.json.meses.fi
 r = L.montar(docs, S, {fatura: 'compras', contrapartes: [{padrao: 'corretora y', tipo: 'investimento', classe: 'Stocks'}]});
 ok(!r.revisar.some(x => /CORRETORA/.test(x.contraparte)), 'regra salva tira o item da revisão');
 ok(r.json.faturas.some(f => f.mes === '2029-12' && f.valor === 800), 'regra das compras: fatura paga em jan conta em dez');
-ok(r.avisos.some(a => /2030-02: sem a fatura/.test(a)) === false && r.json.meses.find(x => x.mes === '2030-01').saidas === 200 + 900, 'regra das compras: jan usa a fatura paga em fev');
+ok(r.avisos.some(a => /^2030-02: falta a fatura/.test(a)) === false && r.json.meses.find(x => x.mes === '2030-01').saidas === 200 + 900, 'regra das compras: jan usa a fatura paga em fev');
 ok(!JSON.stringify(r.json).match(/CPF|Agência|Conta:/), 'JSON sem CPF, agência ou conta');
+{ const semMar = docs.filter(d => d.vencimento !== '2030-03-10');
+  ok(L.montar(semMar, S, {fatura: 'compras', contrapartes: []}).avisos.includes('2030-02: falta a fatura que vence em mar/2030 (compras deste mês). Importe-a quando sair; até lá o mês fica de fora.'), 'aviso diz qual fatura falta (regra das compras)'); }
 // novidades de 28/11: mês das compras com histórico, devoluções, cripto, data da carteira, ticker renomeado
 const S2 = {meta: {posicoes_em: '2030-02-01'}, meses: [{mes: '2029-11', saidas: 3000, entradas: 5000}, {mes: '2029-12', saidas: 3500, entradas: 5000}, {mes: '2030-01', saidas: 1000, entradas: 5000}],
   faturas: [{mes: '2029-11', valor: 400}, {mes: '2029-12', valor: 500, nota: 'presentes'}, {mes: '2030-01', valor: 800}], aportes: [{data: '2030-01-10', ativo: 'X', classe: 'Ações', valor: 4321}, {data: '2029-12-10', ativo: 'Y', classe: 'Ações', valor: 4321}],

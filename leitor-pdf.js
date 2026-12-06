@@ -287,7 +287,9 @@
     const fatPorMes = Object.fromEntries(out.faturas.map(f => [f.mes, f.valor]));
     for (const e of extratos.filter(mesInteiro)) {
       const k = e.de.slice(0, 7), mm = M(k), fk = fatPorMes[k];
-      if (fk == null) { avisos.push(`${k}: sem a fatura que conta neste mês (regra "${regras.fatura}"). Saídas não calculadas.`); continue; }
+      if (fk == null) { const vk = regras.fatura === 'compras' ? ymAdd(k, 1) : k, [vy, vm] = vk.split('-');
+        const mmm = ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'][+vm - 1];
+        avisos.push(`${k}: falta a fatura que vence em ${mmm}/${vy} (${regras.fatura === 'compras' ? 'compras deste mês' : 'paga neste mês'}). Importe-a quando sair; até lá o mês fica de fora.`); continue; }
       const reembolso = r2(mm.reemb + mm.reembFora), saidas = Math.round(mm.gasto - reembolso + fk), old = (S.meses || []).find(x => x.mes === k);
       const entradas = Math.round(mm.entrada);
       out.meses.push({mes: k, saidas, entradas, ...(reembolso > 0 ? {reembolso} : {})});
