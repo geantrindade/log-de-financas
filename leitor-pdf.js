@@ -240,7 +240,8 @@
           if (m.sentido === 'in') mm.entrada += m.valor; return; }
         const base = {id, data: m.data, sentido: m.sentido, tipoMov: m.tipo, contraparte: m.contraparte, valor: m.valor};
         if (m.propria) {
-          if (m.sentido === 'out') { const t = dec?.tipo || regra?.tipo || (m.valor >= regras.limite ? (revisar.push({...base, sugestao: 'movimentacao', motivo: 'transferência para outra conta sua'}), 'movimentacao') : 'movimentacao');
+          if (m.sentido === 'out') { const t = dec?.tipo || regra?.tipo || (SUGERE_INVEST.test(m.contraparte) ? (revisar.push({...base, sugestao: 'investimento', motivo: 'sua conta em corretora: parece investimento'}), 'movimentacao')   // aporte só depois da decisão (com classe)
+              : m.valor >= regras.limite ? (revisar.push({...base, sugestao: 'movimentacao', motivo: 'transferência para outra conta sua'}), 'movimentacao') : 'movimentacao');
             const cl = dec?.classe || regra?.classe;
             if (t === 'gasto') { mm.gasto += m.valor; mm.itens.push({...base, tipo: 'gasto'}); return; }
             if (t === 'investimento' && (regra?.cripto || dec?.cripto)) { if (!cobertoCripto(m.data)) semCripto.push(m.data); } // cripto: aporte sai das conversões

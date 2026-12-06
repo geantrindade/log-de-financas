@@ -128,4 +128,16 @@ ok(r2.json.aportes.length === r.json.aportes.length && !(r2.json.posicoes || [])
   ok(j6.reembolso === 1200, 'mês anota quanto de reembolso já foi abatido');
   const j6b = L.montar([e6], S6, {fatura: 'pagamento', contrapartes: []}).json.meses.find(x => x.mes === '2033-03');
   ok(j6b.saidas === 1650 && j6b.reembolso == null, 'sem regra de reembolso nada é abatido'); }
+// cenário 7: Pix pequeno para conta própria em corretora, sem regra, vai para revisão; com decisão e classe vira aporte
+{ const S7 = {meses: [], faturas: [], importados: [], aportes: [], posicoes: []};
+  const e7 = ext('2034-05-01', '2034-05-31', [mov('2034-05-02','out','Transferência enviada pelo Pix','CONTA PROPRIA CORRETORA FICTICIA',500,true),
+    mov('2034-05-03','out','Transferência enviada pelo Pix','CONTA PROPRIA BANCO W',500,true), mov('2034-05-04','out','Pagamento de fatura','',50)]);
+  let r7 = L.montar([e7], S7, {fatura: 'pagamento', contrapartes: []});
+  const x7 = r7.revisar.find(x => x.contraparte === 'CONTA PROPRIA CORRETORA FICTICIA');
+  ok(x7 && x7.sugestao === 'investimento' && !r7.revisar.some(x => x.contraparte === 'CONTA PROPRIA BANCO W'), 'conta própria em corretora abaixo do limite pede revisão; banco comum não');
+  ok(r7.json.meses[0].saidas === 50 && !r7.json.aportes.length, 'sem decisão não vira gasto nem aporte');
+  r7 = L.montar([e7], S7, {fatura: 'pagamento', contrapartes: []}, {[x7.id]: {tipo: 'investimento', classe: 'Stocks', ativo: 'ETF'}});
+  ok(r7.json.aportes.some(a => a.valor === 500 && a.classe === 'Stocks') && r7.json.meses[0].saidas === 50, 'decisão com classe vira aporte, fora das saídas');
+  r7 = L.montar([e7], S7, {fatura: 'pagamento', contrapartes: [{padrao: 'CONTA PROPRIA CORRETORA FICTICIA', sentido: 'out', tipo: 'movimentacao'}]});
+  ok(!r7.revisar.length, 'regra salva dispensa a revisão'); }
 console.log(out.join('\n')); console.log(out.filter(x => x.startsWith('FAIL')).length + ' falhas de ' + out.length);
