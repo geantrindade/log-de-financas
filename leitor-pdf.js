@@ -332,7 +332,7 @@
         if (classe === 'BDR') avisos.push(`${ativo} parece BDR (${p.data}).`);
         if (a.qC) out.aportes.push({data: p.data, ativo, classe, valor: r2(a.vC), origem: 'nota'});
         if (repetida) continue;
-        if (jaNaPosicao(p.data)) { soAporte++; continue; }
+        if (jaNaPosicao(p.data)) { if (a.qC) soAporte++; continue; }   // venda antiga também não mexe na carteira, mas não é compra
         let cur = pos.get(k);
         if (!cur) { if (!a.qC) { avisos.push(`Venda de ${ativo} em ${p.data}, mas o ativo não está na carteira.`); continue; }
           cur = {ativo, classe, qtd: 0, pm: 0, variacao: 0, proventos: 0, moeda: 'BRL'}; pos.set(k, cur); }

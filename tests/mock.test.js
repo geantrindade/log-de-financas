@@ -142,4 +142,9 @@ ok(r2.json.aportes.length === r.json.aportes.length && !(r2.json.posicoes || [])
   ok(r7.json.aportes.some(a => a.valor === 500 && a.classe === 'Stocks') && r7.json.meses[0].saidas === 50, 'decisão com classe vira aporte, fora das saídas');
   r7 = L.montar([e7], S7, {fatura: 'pagamento', contrapartes: [{padrao: 'CONTA PROPRIA CORRETORA FICTICIA', sentido: 'out', tipo: 'movimentacao'}]});
   ok(!r7.revisar.length, 'regra salva dispensa a revisão'); }
+// cenário 8: nota anterior à data da carteira com compra e venda: o aviso conta só a compra
+{ const S8 = {meses: [], faturas: [], importados: [], aportes: [], posicoes: [], meta: {posicoes_em: '2035-06-30'}};
+  const n8 = {tipo: 'nota', conferido: true, pregoes: [{data: '2035-01-10', numero: '77', conferido: true, negocios: [{cv: 'C', ativo: 'FFFF3', qtd: 5, valor: 50}, {cv: 'V', ativo: 'GGGG34', qtd: 2, valor: 20}]}]};
+  const r8 = L.montar([n8], S8, {fatura: 'compras', contrapartes: []});
+  ok(r8.avisos.some(a => /^1 compra anterior a 30\/06\/2035/.test(a)) && !r8.json.posicoes, 'venda antiga não conta como compra no aviso e não mexe na carteira'); }
 console.log(out.join('\n')); console.log(out.filter(x => x.startsWith('FAIL')).length + ' falhas de ' + out.length);
